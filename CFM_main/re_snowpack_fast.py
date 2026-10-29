@@ -354,7 +354,6 @@ def resingledomain(self,iii):
             Mthetar_old = 1*Mthetar
             MeffSat_old = 1*MeffSat
             Mlwc_old = 1*Mlwc
-            totMlwc_old = sum(Mlwc_old)
             Mhead_old = 1*Mhead
             Mhead_old_imin1 = np.append(0,np.delete(Mhead,-1))
             
@@ -549,7 +548,6 @@ def resingledomain(self,iii):
                 ### Flux calculations (part 2) ###
                 change_Mlwc = Mlwc-Mlwc_old # change in lwc over the time step [m]
                 MB_Merror = Mqbot*Mdeltat+change_Mlwc[0:(bottom+1)]-Mqtop*Mdeltat # change in lwc not explained by flux discretisation [m]
-                totMB_Merror = sum(MB_Merror) # sum of the errors in whole column [m]
         
                 Miteration += 1 # count iterations
                 
