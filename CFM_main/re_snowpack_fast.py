@@ -470,6 +470,13 @@ def resingledomain(self,iii):
                 nshift = min(bottom+1,len(Mhead)-1)
                 MKtop = np.zeros(bottom+1) # Ktop will determine influx in every layer Ktop[0] is at surface layer (set to 0)
                 MKbot = np.zeros(bottom+1) # Kbot will determine outflux in every layer Kbot[-1] is at bottom layer (set to 0)
+                ### Layers where MKdom is set to 0: thick ice layers and fully saturated layers, and the layer above each ###
+                if impermeability == 1 and len(ice_layers[0]) > 0 : #if we use impermeability of thick ice layers
+                    MKzero = np.concatenate((np.asarray(thick_ice).astype(int),np.asarray(sat_layers).astype(int)))
+                else:
+                    MKzero = np.asarray(sat_layers).astype(int)
+                MKzero = MKzero[MKzero<=bottom]
+                MKzero = np.union1d(MKzero,MKzero[MKzero>0]-1) # the layer above is required for low value of MKtop[ii]
             while (np.max(abs(delta_Mtheta[0:(bottom+1)][MeffSat[0:(bottom+1)]<0.99]),initial=0.) > crtn_theta or Miteration<2 or np.max(abs(MB_Merror[0:(bottom+1)]))>crtn_MB or np.max(abs(delta_Mhead2[0:(bottom+1)][MeffSat[0:(bottom+1)]>=0.99]),initial=0.) > crtn_head) and Mflag==0 and bottom>0:
             # we append a 0 value for the criterion check because this avoids error using max in case no single layer 
             ##### Iterative loop for RE in MFdom #####
@@ -482,21 +489,7 @@ def resingledomain(self,iii):
                 MKdom = Ksatdom * MeffSat[0:(bottom+1)]**0.5 * (1-(1-MeffSat[0:(bottom+1)]**inv_mdom)**mdom)**2 # (>0) [m s-1]
                 #MKdom = 1*MK[0:(bottom+1)] # hydraulic saturation only on our calculation domain
                 
-                if impermeability == 1 and len(ice_layers[0]) > 0 : #if we use impermeability of thick ice layers
-                    for iifl in thick_ice: # for all the layers that are part of thick ice layers
-                        ii = int(iifl) # convert index to integer
-                        if ii <= bottom:
-                            MKdom[ii] = 0. # set very low value of hydraulic conductivity
-                            if ii > 0:
-                                MKdom[ii-1] = 0. # required for low value of MKtop[ii]
-                                
-                if len(sat_layers) > 0 : # make fully saturated layers impermeable
-                    for iifl in sat_layers: # for all fully saturated layers
-                        ii = int(iifl) # convert index to integer
-                        if ii <= bottom:
-                            MKdom[ii] = 0. # set very low value of hydraulic conductivity
-                            if ii > 0:
-                                MKdom[ii-1] = 0. # required for low value of MKtop[ii]  
+                MKdom[MKzero] = 0. # impermeable thick ice layers and fully saturated layers
                 
                 ### Hydraulic conductivity at the interfaces ###                                
                 ## Upstream weighted mean for MK at interfaces: Forsyth 1995 (15), Szymkiewicz 2009 (3c)
