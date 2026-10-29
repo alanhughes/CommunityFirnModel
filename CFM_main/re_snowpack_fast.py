@@ -17,9 +17,9 @@ from fcts_snowpackflow import splitCFM
 from fcts_snowpackflow import combineCFM
 from fcts_snowpackflow import restrictdom
 from fcts_snowpackflow import lengthendom
-from fcts_snowpackflow import Mrefreezing
+from fcts_snowpackflow_fast import Mrefreezing
 from fcts_snowpackflow import Msatexcess
-from fcts_snowpackflow import runoff
+from fcts_snowpackflow_fast import runoff
 # from fcts_snowpackflow import initialrepartition
 from fcts_snowpackflow import Micedryer
 # from fcts_snowpackflow import distribute_tostore_single
