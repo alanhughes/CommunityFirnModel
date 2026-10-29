@@ -50,6 +50,7 @@ from merge import mergeall #VV
 from merge import mergesurf #VV
 from merge import mergenotsurf #VV
 from re_snowpack import resingledomain #VV
+from re_snowpack_fast import resingledomain as resingledomain_fast
 from prefflow_snowpack import prefflow #VV
 from sublim import sublim #VV
 from ModelOutputs import ModelOutputs
@@ -1289,7 +1290,8 @@ class FirnDensityNoSpin:
                     #VV You can choose a date to switch from bucket to prefflow, this should be easy to use from the json file
                     if self.modeltime[iii] >= 1980: # Apply dualperm from a certain date
                         if ((self.snowmeltSec[iii]>0.) or (np.any(self.LWC > 0.)) or (self.rainSec[iii] > 0.)): #i.e. there is water
-                            self.rho, self.age, self.dz, self.Tz, self.z, self.mass, self.dzn, self.LWC, self.PLWC_mem, self.r2, self.refrozen, self.Trunoff, self.dh_melt = resingledomain(self,iii)
+                            resingledomain_function = resingledomain_fast if self.c.get('liquid_fast_path', False) else resingledomain
+                            self.rho, self.age, self.dz, self.Tz, self.z, self.mass, self.dzn, self.LWC, self.PLWC_mem, self.r2, self.refrozen, self.Trunoff, self.dh_melt = resingledomain_function(self,iii)
                             self.refreeze = np.sum(self.refrozen) #[m w.e.]
                             self.runoff   = self.Trunoff #[m w.e.]
                             self.meltvol = self.snowmeltSec[iii]*S_PER_YEAR*0.917 #[m w.e.]
