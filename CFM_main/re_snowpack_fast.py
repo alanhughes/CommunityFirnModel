@@ -408,9 +408,8 @@ def resingledomain(self,iii):
         
             Miteration = 0 # Let's count the number of iterations required
                     
-            delta_Mhead  = np.ones_like(dz) # Difference in head pressure between two iterative steps, calculated by TDMA
-            delta_Mhead2 = np.ones_like(dz) # Difference in head pressure between two iterative steps, directly calculated (in case head is artificially adjusted)
-            delta_Mtheta = np.ones_like(dz) # Difference in volumetric liquid water content between two iterative steps
+            delta_Mhead2.fill(1.) # Difference in head pressure between two iterative steps, directly calculated (in case head is artificially adjusted)
+            delta_Mtheta.fill(1.) # Difference in volumetric liquid water content between two iterative steps
             MB_Merror = np.ones_like(dz) # Mass balance error between discretised flux (with K values of last iteration) and changes calculated by the Picard scheme
             
             ### Spot the ice layers ###
@@ -465,15 +464,19 @@ def resingledomain(self,iii):
                 Mtheta_range_Sc = Mtheta_range*(1/Sc[0:(bottom+1)])
                 Mdtheta_dh_factor = -1* (Mtheta_range)/Sc[0:(bottom+1)] * \
                     (-mdom*ndom*alphadom**ndom)
-            while (np.max(np.append(0,abs(delta_Mtheta[0:(bottom+1)][MeffSat[0:(bottom+1)]<0.99]))) > crtn_theta or Miteration<2 or np.max(abs(MB_Merror[0:(bottom+1)]))>crtn_MB or np.max(np.append(0,abs(delta_Mhead2[0:(bottom+1)][MeffSat[0:(bottom+1)]>=0.99]))) > crtn_head) and Mflag==0 and bottom>0:
+                ### Buffers for the staggered head and conductivity vectors on the domain ###
+                Mhead_imin1 = np.zeros(bottom+1) # Mhead vector staggered 1 level lower, Mhead_imin1[0] stays 0
+                Mhead_iplus1 = np.zeros(bottom+1) # Mhead vector staggered 1 level higher, 0 below the last layer of the column
+                nshift = min(bottom+1,len(Mhead)-1)
+                MKtop = np.zeros(bottom+1) # Ktop will determine influx in every layer Ktop[0] is at surface layer (set to 0)
+                MKbot = np.zeros(bottom+1) # Kbot will determine outflux in every layer Kbot[-1] is at bottom layer (set to 0)
+            while (np.max(abs(delta_Mtheta[0:(bottom+1)][MeffSat[0:(bottom+1)]<0.99]),initial=0.) > crtn_theta or Miteration<2 or np.max(abs(MB_Merror[0:(bottom+1)]))>crtn_MB or np.max(abs(delta_Mhead2[0:(bottom+1)][MeffSat[0:(bottom+1)]>=0.99]),initial=0.) > crtn_head) and Mflag==0 and bottom>0:
             # we append a 0 value for the criterion check because this avoids error using max in case no single layer 
             ##### Iterative loop for RE in MFdom #####
             # 3 conditions: difference below convergence criterion, min 2 iterations, special case flag is not on
                 ### "center of layers = nodes" approach, as Wever 2014 and D'Amboise 2017 --> staggering ###
-                Mheaddown      = np.delete(Mhead,0) # Mhead values except last layer -> 1 element shorter than Mhead
-                Mheadup        = np.delete(Mhead,-1) # Mhead values except first layer -> 1 element shorter than Mhead
-                Mhead_imin1 = np.append(0,Mheadup) # Mhead vector staggered 1 level lower
-                Mhead_iplus1   = np.append(Mheaddown,0) # Mhead vector staggered 1 level higher
+                Mhead_imin1[1:] = Mhead[0:bottom] # Mhead vector staggered 1 level lower
+                Mhead_iplus1[0:nshift] = Mhead[1:(nshift+1)] # Mhead vector staggered 1 level higher
                 
                 ### Hydraulic conductivity of every layer [Wever 2014 (11)] ###
                 MKdom = Ksatdom * MeffSat[0:(bottom+1)]**0.5 * (1-(1-MeffSat[0:(bottom+1)]**inv_mdom)**mdom)**2 # (>0) [m s-1]
@@ -496,22 +499,19 @@ def resingledomain(self,iii):
                                 MKdom[ii-1] = 0. # required for low value of MKtop[ii]  
                 
                 ### Hydraulic conductivity at the interfaces ###                                
-                MKup         = np.delete(MKdom,-1) # K values except last layer -> 1 element shorter than K
-                MKdown       = np.delete(MKdom,0) # K values except first layer -> 1 element shorter than K
                 ## Upstream weighted mean for MK at interfaces: Forsyth 1995 (15), Szymkiewicz 2009 (3c)
-                MK_inter     = MKup # Take value of layer above
-                MK_inter[otherMK[0]] = MKdown[otherMK[0]] # in these case, take value of layer below
+                MKtop[1:]    = MKdom[0:bottom] # Take value of layer above
+                MKtop[1:][otherMK[0]] = MKdom[1:][otherMK[0]] # in these case, take value of layer below
+                MKbot[0:bottom] = MKtop[1:]
                 
-                MKtop        = np.append(0,MK_inter) # Ktop will determine influx in every layer Ktop[0] is at surface layer (set to 0)
-                MKbot        = np.append(MK_inter,0) # Kbot will determine outflux in every layer Kbot[-1] is at bottom layer (set to 0)
                 
                 ### Calculate analytically derivative of theta with respect to head (Ci in Zarba 1988 (3.10) and Celia 1990 (17)) ###
                 Mdtheta_dh[0:(bottom+1)] = Mdtheta_dh_factor * (abs(Mhead[0:(bottom+1)]))**ndom_minus1 / (1+(alphadom*(abs(Mhead[0:(bottom+1)])))**ndom)**mdom_plus1
                 ##-1* as we use absolute value of head which is negative
                 
                 ### Flux calculations (part 1) ###
-                Mqbot = MKbot*((Mhead[0:(bottom+1)]-Mhead_iplus1[0:(bottom+1)])/zstepdom_iplus1+1) # flux at bottom of every layer [m/s]
-                Mqtop = MKtop*((Mhead_imin1[0:(bottom+1)]-Mhead[0:(bottom+1)])/zstepdom+1) # flux at top of every layer (simply staggered with respect to Mqbot) [m/s]
+                Mqbot = MKbot*((Mhead[0:(bottom+1)]-Mhead_iplus1)/zstepdom_iplus1+1) # flux at bottom of every layer [m/s]
+                Mqtop = MKtop*((Mhead_imin1-Mhead[0:(bottom+1)])/zstepdom+1) # flux at top of every layer (simply staggered with respect to Mqbot) [m/s]
                 Mqtop[0] = Mliq_in # flux boundary condition [m/s]
                 Mqbot[-1] = Mliq_out # flux boundary condition [m/s]
                 
@@ -527,14 +527,12 @@ def resingledomain(self,iii):
                 Mphi   = (Mdtheta_dh[0:(bottom+1)])/Mdeltat
             
                 # Diagonals of the matrix: a is sub, b is principal, c is sup #
-                a_diag = -1*Malpha
-                a_diag = np.delete(a_diag,0)
+                a_diag = -1*Malpha[1:]
                 b_diag = Malpha+Mbeta+Mphi 
-                c_diag = -1*Mbeta
-                c_diag = np.delete(c_diag,-1)
+                c_diag = -1*Mbeta[:-1]
                 
                 # Calculation of the residual (right-hand side of the equation) #
-                Rd = (Mtheta_old[0:(bottom+1)]-Mtheta[0:(bottom+1)])/Mdeltat - Malpha*(Mhead[0:(bottom+1)]-Mhead_imin1[0:(bottom+1)]) - Mbeta*(Mhead[0:(bottom+1)]-Mhead_iplus1[0:(bottom+1)]) + Mgamma 
+                Rd = (Mtheta_old[0:(bottom+1)]-Mtheta[0:(bottom+1)])/Mdeltat - Malpha*(Mhead[0:(bottom+1)]-Mhead_imin1) - Mbeta*(Mhead[0:(bottom+1)]-Mhead_iplus1) + Mgamma 
                 
                 # Surface boundary condition: constant flux [Zarba (1988) Table 3.2]
                 Rd[0] = (Mtheta_old[0]-Mtheta[0])/Mdeltat - Mbeta[0]*(Mhead[0]-Mhead_iplus1[0]) - MKbot[0]/dz[0] + Mliq_in/dz[0]
@@ -561,8 +559,8 @@ def resingledomain(self,iii):
                 delta_Mhead2[0:(bottom+1)] = Mhead[0:(bottom+1)]-Mhead_previous[0:(bottom+1)] # Useful if head artificially adjusted (eg to minimum value), normally delta_Mhead2==delta_Mhead
                 
                 ### Flux calculations (part 2) ###
-                change_Mlwc = Mlwc-Mlwc_old # change in lwc over the time step [m]
-                MB_Merror = Mqbot*Mdeltat+change_Mlwc[0:(bottom+1)]-Mqtop*Mdeltat # change in lwc not explained by flux discretisation [m]
+                change_Mlwc = Mlwc[0:(bottom+1)]-Mlwc_old[0:(bottom+1)] # change in lwc over the time step [m]
+                MB_Merror = Mqbot*Mdeltat+change_Mlwc-Mqtop*Mdeltat # change in lwc not explained by flux discretisation [m]
         
                 Miteration += 1 # count iterations
                 
