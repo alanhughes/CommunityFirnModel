@@ -633,7 +633,7 @@ def resingledomain(self,iii):
             lwc_min_fr = theta_min*dz # Thus we set minimal water amount that must remain after refreezing to theta_min
    
         rho,Tz,Mhead,Mtheta,Mthetar,MeffSat,Mlwc,Mtheta_sat,Ptheta,PeffSat,Plwc,Ptheta_sat,Ksat,theta_sat,alpha_vG,n_vG,m_vG,Sc,totrefrozen_lwc,refrozenlay,totrunoff = \
-            Mrefreezing(dz,zstep,rho,grain,Tz,Mthetar_old,Mlwc,lwc_min_fr,Ptheta,PeffSat,Plwc,h_e,bigF,mu,crtn_theta,rhoimp,totrefrozen_lwc,refrozenlay,totrunoff)
+            Mrefreezing(dz,zstep,rho,grain,Tz,Mthetar_old,Mlwc,lwc_min_fr,Ptheta,PeffSat,Plwc,h_e,bigF,mu,crtn_theta,rhoimp,totrefrozen_lwc,refrozenlay,totrunoff,alpha_vG,n_vG,m_vG,Sc,Ksat)
     
         
         ## Runoff from Zuo and Oerlemans formula ##
@@ -651,7 +651,7 @@ def resingledomain(self,iii):
         ### Proceed to refreezing ###
         ##Note that this has to be done after the runoff to avoid emptying aquifer
         rho,Tz,Mhead,Mtheta,Mthetar,MeffSat,Mlwc,Mtheta_sat,Ptheta,PeffSat,Plwc,Ptheta_sat,Ksat,theta_sat,alpha_vG,n_vG,m_vG,Sc,totrefrozen_lwc,refrozenlay,totrunoff = \
-            Mrefreezing(dz,zstep,rho,grain,Tz,Mthetar_old,Mlwc,lwc_min_fr,Ptheta,PeffSat,Plwc,h_e,bigF,mu,crtn_theta,rhoimp,totrefrozen_lwc,refrozenlay,totrunoff)
+            Mrefreezing(dz,zstep,rho,grain,Tz,Mthetar_old,Mlwc,lwc_min_fr,Ptheta,PeffSat,Plwc,h_e,bigF,mu,crtn_theta,rhoimp,totrefrozen_lwc,refrozenlay,totrunoff,alpha_vG,n_vG,m_vG,Sc,Ksat)
         
     ### Check for mass conservation ###
     lwcerror_abs = sum(Mlwc)+sum(Plwc)+totrefrozen_lwc-totlwc0-totflux+totrunoff #total error of lwc with respect to initial state and fluxes

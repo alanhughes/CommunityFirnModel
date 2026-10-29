@@ -9,12 +9,17 @@ from constants import *
 from fcts_snowpackflow import Msatexcess
 from fcts_snowpackflow import Psatexcess
 
-def Mrefreezing(dz,zstep,rho,grain,Tz,Mthetar_old,Mlwc,lwc_min_fr,Ptheta,PeffSat,Plwc,h_e,bigF,mu,crtn_theta,rhoimp,totrefrozen_lwc,refrozenlay,totrunoff):
+def Mrefreezing(dz,zstep,rho,grain,Tz,Mthetar_old,Mlwc,lwc_min_fr,Ptheta,PeffSat,Plwc,h_e,bigF,mu,crtn_theta,rhoimp,totrefrozen_lwc,refrozenlay,totrunoff,alpha_vG,n_vG,m_vG,Sc,Ksat):
     ''' 
     Proceed to refreezing according to cold content of every layer.
     Adjust porosity and hydraulic properties accordingly.
     Verify that we don't oversaturate PFdom. If so, we call for Psatexcess
+
+    alpha_vG, n_vG, m_vG, Sc and Ksat are the values for the input rho. They are
+    recomputed only in the layers where rho changes; the other layers keep
+    their values, which equal a recomputation bit for bit.
     '''
+    rho_old = rho
     
     ### Layers mass ###
     mass = rho*dz
@@ -77,11 +82,16 @@ def Mrefreezing(dz,zstep,rho,grain,Tz,Mthetar_old,Mlwc,lwc_min_fr,Ptheta,PeffSat
     
     ### Re-execute all necessary calculations ###
     theta_sat = porosity_refr # value of volumetric water content in saturated conditions [/]
-    alpha_vG = 4.4e6*(rho/(2*grain))**(-0.98) # Hirashima 2014 (5) ; typical value ~35.0 
-    n_vG     = 1 + 2.7e-3*(rho/(2*grain))**(0.61) # Hirashima 2014 (6) ; typical value ~4.0
-    m_vG     = 1 - 1/n_vG # Wever 2014 (8) ; typical value ~0.75
-    Sc    = (1 + (alpha_vG*h_e)**n_vG)**(-m_vG) #Saturation at cut-off point [/], see Ippisch et al., 2006 eq(11)
-    Ksat = RHO_W_KGM*GRAVITY/mu * 3.0*(grain)**2*np.exp(-0.013*rho) # Hydraulic conductivity at saturation (>0) [m s-1], Formula of Calonne et al. 2012, see Wever 2015 (7) and D'Amboise 2017 (10)
+    rho_changed = np.nonzero(rho != rho_old)[0] # layers where rho changed (bit for bit), only these need new hydraulic properties
+    alpha_vG, n_vG, m_vG, Sc, Ksat = alpha_vG.copy(), n_vG.copy(), m_vG.copy(), Sc.copy(), Ksat.copy()
+    if len(rho_changed) > 0:
+        rhoc   = rho[rho_changed]
+        grainc = grain[rho_changed]
+        alpha_vG[rho_changed] = 4.4e6*(rhoc/(2*grainc))**(-0.98) # Hirashima 2014 (5) ; typical value ~35.0 
+        n_vG[rho_changed]     = 1 + 2.7e-3*(rhoc/(2*grainc))**(0.61) # Hirashima 2014 (6) ; typical value ~4.0
+        m_vG[rho_changed]     = 1 - 1/n_vG[rho_changed] # Wever 2014 (8) ; typical value ~0.75
+        Sc[rho_changed]    = (1 + (alpha_vG[rho_changed]*h_e)**n_vG[rho_changed])**(-m_vG[rho_changed]) #Saturation at cut-off point [/], see Ippisch et al., 2006 eq(11)
+        Ksat[rho_changed] = RHO_W_KGM*GRAVITY/mu * 3.0*(grainc)**2*np.exp(-0.013*rhoc) # Hydraulic conductivity at saturation (>0) [m s-1], Formula of Calonne et al. 2012, see Wever 2015 (7) and D'Amboise 2017 (10)
     
     Mtheta_sat = (1-bigF)*theta_sat
     Ptheta_sat = bigF*theta_sat
