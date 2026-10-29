@@ -94,6 +94,7 @@ ALLOWED_VALUES = {
     },
     'iso': {'d18O', 'dD', 'NoDiffusion'},
     'meltwater_solver': {'enthalpy', 'ahc', 'decp', 'ncz'},
+    'liquid_fast_path': {True, False},
 }
 
 # Keys that hold lists whose elements are validated against ALLOWED_VALUES.
@@ -145,6 +146,7 @@ KNOWN_KEYS = {
     'liquid', 'merging', 'merge_min', 'LWCcorrect', 'ColeouLesaffre',
     'IrrVal', 'RhoImp', 'ThickImp', 'DownToIce', 'Ponding', 'DirectRunoff',
     'RunoffZuoOerlemans', 'Slope', 'melt_strict', 'keep_firnthickness', 'meltwater_solver', 'meltwater_solver_options',
+    'liquid_fast_path',
     # SEB
     'SEB', 'SEB_TL_thick', 'albedo_factor',
     # stage zero snow

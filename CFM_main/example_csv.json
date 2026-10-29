@@ -81,6 +81,7 @@
 "timesetup_options": ["exact","interp","retmip"],
 "liquid": "bucket",
 "liquid_options": ["bucket","darcy","resingledomain","prefsnowpack"],
+"liquid_fast_path": false,
 "meltwater_solver": "enthalpy",
 "meltwater_solver_options": ["enthalpy","ahc","decp","ncz"],
 "merging": true,

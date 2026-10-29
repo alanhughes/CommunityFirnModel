@@ -345,6 +345,8 @@ class FirnDensityNoSpin:
             ### current solvers for meltwater: 'transient_solve_enthalpy', 'transient_solve_ahc', 'transient_solve_decp', 'transient_solve_ncz'
             if 'meltwater_solver' not in self.c:
                 self.c['meltwater_solver'] = 'enthalpy'
+            if 'liquid_fast_path' not in self.c: # the fast copy of the resingledomain scheme (re_snowpack_fast.py)
+                self.c['liquid_fast_path'] = False
             
             print(f'Using {self.c["meltwater_solver"]} solver for meltwater refreezing')
             self.melt_solver = f"transient_solve_{self.c['meltwater_solver']}"
@@ -1290,7 +1292,7 @@ class FirnDensityNoSpin:
                     #VV You can choose a date to switch from bucket to prefflow, this should be easy to use from the json file
                     if self.modeltime[iii] >= 1980: # Apply dualperm from a certain date
                         if ((self.snowmeltSec[iii]>0.) or (np.any(self.LWC > 0.)) or (self.rainSec[iii] > 0.)): #i.e. there is water
-                            resingledomain_function = resingledomain_fast if self.c.get('liquid_fast_path', False) else resingledomain
+                            resingledomain_function = resingledomain_fast if self.c['liquid_fast_path'] else resingledomain
                             self.rho, self.age, self.dz, self.Tz, self.z, self.mass, self.dzn, self.LWC, self.PLWC_mem, self.r2, self.refrozen, self.Trunoff, self.dh_melt = resingledomain_function(self,iii)
                             self.refreeze = np.sum(self.refrozen) #[m w.e.]
                             self.runoff   = self.Trunoff #[m w.e.]
