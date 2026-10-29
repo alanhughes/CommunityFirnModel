@@ -442,24 +442,41 @@ def resingledomain(self,iii):
                             for ee in range(int(start_ice[dd]),int(end_ice[dd])+1):
                                 thick_ice = np.append(thick_ice,ee) # write all the indices of the thick ice layer in this array
     
-            while (np.max(np.append(0,abs(delta_Mtheta[0:(bottom+1)][MeffSat[0:(bottom+1)]<0.99]))) > crtn_theta or Miteration<2 or np.max(abs(MB_Merror[0:(bottom+1)]))>crtn_MB or np.max(np.append(0,abs(delta_Mhead2[0:(bottom+1)][MeffSat[0:(bottom+1)]>=0.99]))) > crtn_head) and Mflag==0 and bottom>0:
-            # we append a 0 value for the criterion check because this avoids error using max in case no single layer 
-            ##### Iterative loop for RE in MFdom #####
-            # 3 conditions: difference below convergence criterion, min 2 iterations, special case flag is not on
-                ### "center of layers = nodes" approach, as Wever 2014 and D'Amboise 2017 --> staggering ###
+            if bottom > 0:
+                ### Terms that do not change in the Newton iterations of this sub-step (dz, bottom, Mhead_old and the van Genuchten parameters are fixed) ###
                 dzdom     = dz[0:(bottom+1)]
                 depthdom = np.cumsum(dzdom)-dzdom/2 # depth of the center of every layer [m]
                 depthdom_imin1 = np.delete(np.append(0,depthdom),-1) # depth staggered 1 level below [m]
                 zstepdom = depthdom-depthdom_imin1 # distance between centers of adjacent layers (between center[i] and center[i-1]), will be used for the PFdom [m]
                 zstepdom_iplus1 = np.append(np.delete(zstepdom,0),dzdom[-1]/2) # zstep vector staggered 1 level lower         
-                
+                dz_zstepdom = dzdom*zstepdom
+                dz_zstepdom_iplus1 = dzdom*zstepdom_iplus1
+                otherMK = np.where((Mhead_old[1:(bottom+1)]-Mhead_old_imin1[1:(bottom+1)])/zstepdom[1:] -1 >0) # Szymkiewicz 2009 (3c)
+                Ksatdom = Ksat[0:(bottom+1)]
+                alphadom = alpha_vG[0:(bottom+1)]
+                ndom = n_vG[0:(bottom+1)]
+                mdom = m_vG[0:(bottom+1)]
+                inv_mdom = 1/mdom
+                ndom_minus1 = ndom-1
+                mdom_plus1 = mdom+1
+                minus_mdom = -mdom
+                Mthetardom = Mthetar[0:(bottom+1)]
+                Mtheta_range = Mtheta_sat[0:(bottom+1)]-Mthetardom
+                Mtheta_range_Sc = Mtheta_range*(1/Sc[0:(bottom+1)])
+                Mdtheta_dh_factor = -1* (Mtheta_range)/Sc[0:(bottom+1)] * \
+                    (-mdom*ndom*alphadom**ndom)
+            while (np.max(np.append(0,abs(delta_Mtheta[0:(bottom+1)][MeffSat[0:(bottom+1)]<0.99]))) > crtn_theta or Miteration<2 or np.max(abs(MB_Merror[0:(bottom+1)]))>crtn_MB or np.max(np.append(0,abs(delta_Mhead2[0:(bottom+1)][MeffSat[0:(bottom+1)]>=0.99]))) > crtn_head) and Mflag==0 and bottom>0:
+            # we append a 0 value for the criterion check because this avoids error using max in case no single layer 
+            ##### Iterative loop for RE in MFdom #####
+            # 3 conditions: difference below convergence criterion, min 2 iterations, special case flag is not on
+                ### "center of layers = nodes" approach, as Wever 2014 and D'Amboise 2017 --> staggering ###
                 Mheaddown      = np.delete(Mhead,0) # Mhead values except last layer -> 1 element shorter than Mhead
                 Mheadup        = np.delete(Mhead,-1) # Mhead values except first layer -> 1 element shorter than Mhead
                 Mhead_imin1 = np.append(0,Mheadup) # Mhead vector staggered 1 level lower
                 Mhead_iplus1   = np.append(Mheaddown,0) # Mhead vector staggered 1 level higher
                 
                 ### Hydraulic conductivity of every layer [Wever 2014 (11)] ###
-                MKdom = Ksat[0:(bottom+1)] * MeffSat[0:(bottom+1)]**0.5 * (1-(1-MeffSat[0:(bottom+1)]**(1/m_vG[0:(bottom+1)]))**m_vG[0:(bottom+1)])**2 # (>0) [m s-1]
+                MKdom = Ksatdom * MeffSat[0:(bottom+1)]**0.5 * (1-(1-MeffSat[0:(bottom+1)]**inv_mdom)**mdom)**2 # (>0) [m s-1]
                 #MKdom = 1*MK[0:(bottom+1)] # hydraulic saturation only on our calculation domain
                 
                 if impermeability == 1 and len(ice_layers[0]) > 0 : #if we use impermeability of thick ice layers
@@ -483,15 +500,13 @@ def resingledomain(self,iii):
                 MKdown       = np.delete(MKdom,0) # K values except first layer -> 1 element shorter than K
                 ## Upstream weighted mean for MK at interfaces: Forsyth 1995 (15), Szymkiewicz 2009 (3c)
                 MK_inter     = MKup # Take value of layer above
-                otherMK = np.where((Mhead_old[1:(bottom+1)]-Mhead_old_imin1[1:(bottom+1)])/zstepdom[1:] -1 >0) # Szymkiewicz 2009 (3c)
                 MK_inter[otherMK[0]] = MKdown[otherMK[0]] # in these case, take value of layer below
                 
                 MKtop        = np.append(0,MK_inter) # Ktop will determine influx in every layer Ktop[0] is at surface layer (set to 0)
                 MKbot        = np.append(MK_inter,0) # Kbot will determine outflux in every layer Kbot[-1] is at bottom layer (set to 0)
                 
                 ### Calculate analytically derivative of theta with respect to head (Ci in Zarba 1988 (3.10) and Celia 1990 (17)) ###
-                Mdtheta_dh[0:(bottom+1)] = -1* (Mtheta_sat[0:(bottom+1)]-Mthetar[0:(bottom+1)])/Sc[0:(bottom+1)] * \
-                    (-m_vG[0:(bottom+1)]*n_vG[0:(bottom+1)]*alpha_vG[0:(bottom+1)]**n_vG[0:(bottom+1)]) * (abs(Mhead[0:(bottom+1)]))**(n_vG[0:(bottom+1)]-1) / (1+(alpha_vG[0:(bottom+1)]*(abs(Mhead[0:(bottom+1)])))**n_vG[0:(bottom+1)])**(m_vG[0:(bottom+1)]+1)
+                Mdtheta_dh[0:(bottom+1)] = Mdtheta_dh_factor * (abs(Mhead[0:(bottom+1)]))**ndom_minus1 / (1+(alphadom*(abs(Mhead[0:(bottom+1)])))**ndom)**mdom_plus1
                 ##-1* as we use absolute value of head which is negative
                 
                 ### Flux calculations (part 1) ###
@@ -506,8 +521,8 @@ def resingledomain(self,iii):
                 #         ex: alpha(CFM) = beta(ZARBA) (spatially) but head_stagdown(CFM) = hi+1(ZARBA)
         
                 # Intermediary calculations #
-                Malpha = MKtop/(dzdom*zstepdom)
-                Mbeta  = MKbot/(dzdom*zstepdom_iplus1)
+                Malpha = MKtop/dz_zstepdom
+                Mbeta  = MKbot/dz_zstepdom_iplus1
                 Mgamma = (MKtop-MKbot)/dzdom
                 Mphi   = (Mdtheta_dh[0:(bottom+1)])/Mdeltat
             
@@ -536,10 +551,10 @@ def resingledomain(self,iii):
                 
                 ### Assign new value to pressure head ###
                 Mhead[0:(bottom+1)] = Mhead[0:(bottom+1)] + delta_Mhead #[m]
-                Mtheta[0:(bottom+1)] = Mthetar[0:(bottom+1)] + (Mtheta_sat[0:(bottom+1)]-Mthetar[0:(bottom+1)])*(1/Sc[0:(bottom+1)])*(1+(alpha_vG[0:(bottom+1)]*(abs(Mhead[0:(bottom+1)])))**n_vG[0:(bottom+1)])**(-m_vG[0:(bottom+1)]) # []
+                Mtheta[0:(bottom+1)] = Mthetardom + Mtheta_range_Sc*(1+(alphadom*(abs(Mhead[0:(bottom+1)])))**ndom)**minus_mdom # []
                 
                 
-                MeffSat[0:(bottom+1)] = (Mtheta[0:(bottom+1)]-Mthetar[0:(bottom+1)])/(Mtheta_sat[0:(bottom+1)]-Mthetar[0:(bottom+1)]) # []
+                MeffSat[0:(bottom+1)] = (Mtheta[0:(bottom+1)]-Mthetardom)/Mtheta_range # []
                 Mlwc[0:(bottom+1)]   = Mtheta[0:(bottom+1)]*dz[0:(bottom+1)] # [m]            
                 
                 delta_Mtheta[0:(bottom+1)] = Mtheta[0:(bottom+1)]-Mtheta_previous[0:(bottom+1)]
