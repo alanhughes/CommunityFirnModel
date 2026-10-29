@@ -12,7 +12,7 @@ import math
 import time
 
 from constants import *
-from fcts_snowpackflow import TDMAsolver
+from fcts_snowpackflow_fast import TDMAsolver
 from fcts_snowpackflow import splitCFM
 from fcts_snowpackflow import combineCFM
 from fcts_snowpackflow import restrictdom
