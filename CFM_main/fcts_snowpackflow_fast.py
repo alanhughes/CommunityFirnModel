@@ -133,24 +133,23 @@ def runoff(dz,rho,Mhead,Mtheta,Mthetar,Mthetar_old,MeffSat,Mlwc,Mtheta_sat,theta
     runoff_layers = np.copy(wet_layers)
     #print('Runoff layers are:',runoff_layers)
     runoff = np.zeros_like(dz) # lwc that will be moved by lateral runoff [m]
-    for index in runoff_layers:
-        if (index < aquif): # and (rho[index]<830)):
-            runoff[index] = deltatime*((Mtheta[index]*dz[index])-(Mthetar[index]*dz[index]))/tcarac # Zuo and Oerlemans 1996 (21), Lefebvre 2003 (1), Langen 2017 (13) [m]
-            runoff[index] = min(runoff[index],((Mtheta[index]*dz[index])-(Mthetar[index]*dz[index]))) # Don't let runoff decrease Mtheta below Mthetar
-            runoff[index] = min(runoff[index],(Mtheta[index]-crtn_theta/10)*dz[index]) # make sure to preserve numerical stability
-            runoff[index] = max(runoff[index],0.) # make sure no negative runoff value
+    ind = runoff_layers[runoff_layers < aquif] # and (rho[index]<830)
+    if len(ind) > 0:
+        # np.where(b < a, b, a) is min(a,b) and np.where(b > a, b, a) is max(a,b) of Python, also for nan and signed zeros
+        lwc_free = (Mtheta[ind]*dz[ind])-(Mthetar[ind]*dz[ind])
+        roff = deltatime*lwc_free/tcarac # Zuo and Oerlemans 1996 (21), Lefebvre 2003 (1), Langen 2017 (13) [m]
+        roff = np.where(lwc_free < roff, lwc_free, roff) # Don't let runoff decrease Mtheta below Mthetar
+        roff_stab = (Mtheta[ind]-crtn_theta/10)*dz[ind]
+        roff = np.where(roff_stab < roff, roff_stab, roff) # make sure to preserve numerical stability
+        roff = np.where(0. > roff, 0., roff) # make sure no negative runoff value
+        runoff[ind] = roff
     
-            Mtheta[index] -= runoff[index]/dz[index] # remove the runoff from the MFdom
+        Mtheta[ind] -= runoff[ind]/dz[ind] # remove the runoff from the MFdom
             
-            ## Update of all variables
-            Mthetar[index] = np.minimum(0.02,0.9*Mtheta[index])
-            #if Mtheta[index]<Mthetar[index]+1e-6:
-                #if Mtheta[index]>crtn_theta/10:
-                    #Mthetar[index] = Mtheta[index] - crtn_theta/10
-                #if Mtheta[index]<=crtn_theta/10:
-                    #Mthetar[index] = 0
-            Mlwc[index] = Mtheta[index]*dz[index]
-            MeffSat[index] = (Mtheta[index]-Mthetar[index])/(Mtheta_sat[index]-Mthetar[index])
+        ## Update of all variables
+        Mthetar[ind] = np.minimum(0.02,0.9*Mtheta[ind])
+        Mlwc[ind] = Mtheta[ind]*dz[ind]
+        MeffSat[ind] = (Mtheta[ind]-Mthetar[ind])/(Mtheta_sat[ind]-Mthetar[ind])
 
-    totrunoff += sum(runoff) # total amount of runoff
+    totrunoff += np.cumsum(runoff)[-1] # total amount of runoff, summed in the same order as sum()
     return Mtheta,Mthetar,MeffSat,Mlwc,totrunoff
