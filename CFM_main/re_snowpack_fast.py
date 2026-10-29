@@ -17,9 +17,9 @@ from fcts_snowpackflow import splitCFM
 from fcts_snowpackflow import combineCFM
 from fcts_snowpackflow import restrictdom
 from fcts_snowpackflow import lengthendom
-from fcts_snowpackflow import Mrefreezing
+from fcts_snowpackflow_fast import Mrefreezing
 from fcts_snowpackflow import Msatexcess
-from fcts_snowpackflow import runoff
+from fcts_snowpackflow_fast import runoff
 # from fcts_snowpackflow import initialrepartition
 from fcts_snowpackflow import Micedryer
 # from fcts_snowpackflow import distribute_tostore_single
@@ -354,7 +354,6 @@ def resingledomain(self,iii):
             Mthetar_old = 1*Mthetar
             MeffSat_old = 1*MeffSat
             Mlwc_old = 1*Mlwc
-            totMlwc_old = sum(Mlwc_old)
             Mhead_old = 1*Mhead
             Mhead_old_imin1 = np.append(0,np.delete(Mhead,-1))
             
@@ -409,9 +408,8 @@ def resingledomain(self,iii):
         
             Miteration = 0 # Let's count the number of iterations required
                     
-            delta_Mhead  = np.ones_like(dz) # Difference in head pressure between two iterative steps, calculated by TDMA
-            delta_Mhead2 = np.ones_like(dz) # Difference in head pressure between two iterative steps, directly calculated (in case head is artificially adjusted)
-            delta_Mtheta = np.ones_like(dz) # Difference in volumetric liquid water content between two iterative steps
+            delta_Mhead2.fill(1.) # Difference in head pressure between two iterative steps, directly calculated (in case head is artificially adjusted)
+            delta_Mtheta.fill(1.) # Difference in volumetric liquid water content between two iterative steps
             MB_Merror = np.ones_like(dz) # Mass balance error between discretised flux (with K values of last iteration) and changes calculated by the Picard scheme
             
             ### Spot the ice layers ###
@@ -443,61 +441,70 @@ def resingledomain(self,iii):
                             for ee in range(int(start_ice[dd]),int(end_ice[dd])+1):
                                 thick_ice = np.append(thick_ice,ee) # write all the indices of the thick ice layer in this array
     
-            while (np.max(np.append(0,abs(delta_Mtheta[0:(bottom+1)][MeffSat[0:(bottom+1)]<0.99]))) > crtn_theta or Miteration<2 or np.max(abs(MB_Merror[0:(bottom+1)]))>crtn_MB or np.max(np.append(0,abs(delta_Mhead2[0:(bottom+1)][MeffSat[0:(bottom+1)]>=0.99]))) > crtn_head) and Mflag==0 and bottom>0:
-            # we append a 0 value for the criterion check because this avoids error using max in case no single layer 
-            ##### Iterative loop for RE in MFdom #####
-            # 3 conditions: difference below convergence criterion, min 2 iterations, special case flag is not on
-                ### "center of layers = nodes" approach, as Wever 2014 and D'Amboise 2017 --> staggering ###
+            if bottom > 0:
+                ### Terms that do not change in the Newton iterations of this sub-step (dz, bottom, Mhead_old and the van Genuchten parameters are fixed) ###
                 dzdom     = dz[0:(bottom+1)]
                 depthdom = np.cumsum(dzdom)-dzdom/2 # depth of the center of every layer [m]
                 depthdom_imin1 = np.delete(np.append(0,depthdom),-1) # depth staggered 1 level below [m]
                 zstepdom = depthdom-depthdom_imin1 # distance between centers of adjacent layers (between center[i] and center[i-1]), will be used for the PFdom [m]
                 zstepdom_iplus1 = np.append(np.delete(zstepdom,0),dzdom[-1]/2) # zstep vector staggered 1 level lower         
-                
-                Mheaddown      = np.delete(Mhead,0) # Mhead values except last layer -> 1 element shorter than Mhead
-                Mheadup        = np.delete(Mhead,-1) # Mhead values except first layer -> 1 element shorter than Mhead
-                Mhead_imin1 = np.append(0,Mheadup) # Mhead vector staggered 1 level lower
-                Mhead_iplus1   = np.append(Mheaddown,0) # Mhead vector staggered 1 level higher
+                dz_zstepdom = dzdom*zstepdom
+                dz_zstepdom_iplus1 = dzdom*zstepdom_iplus1
+                otherMK = np.where((Mhead_old[1:(bottom+1)]-Mhead_old_imin1[1:(bottom+1)])/zstepdom[1:] -1 >0) # Szymkiewicz 2009 (3c)
+                Ksatdom = Ksat[0:(bottom+1)]
+                alphadom = alpha_vG[0:(bottom+1)]
+                ndom = n_vG[0:(bottom+1)]
+                mdom = m_vG[0:(bottom+1)]
+                inv_mdom = 1/mdom
+                ndom_minus1 = ndom-1
+                mdom_plus1 = mdom+1
+                minus_mdom = -mdom
+                Mthetardom = Mthetar[0:(bottom+1)]
+                Mtheta_range = Mtheta_sat[0:(bottom+1)]-Mthetardom
+                Mtheta_range_Sc = Mtheta_range*(1/Sc[0:(bottom+1)])
+                Mdtheta_dh_factor = -1* (Mtheta_range)/Sc[0:(bottom+1)] * \
+                    (-mdom*ndom*alphadom**ndom)
+                ### Buffers for the staggered head and conductivity vectors on the domain ###
+                Mhead_imin1 = np.zeros(bottom+1) # Mhead vector staggered 1 level lower, Mhead_imin1[0] stays 0
+                Mhead_iplus1 = np.zeros(bottom+1) # Mhead vector staggered 1 level higher, 0 below the last layer of the column
+                nshift = min(bottom+1,len(Mhead)-1)
+                MKtop = np.zeros(bottom+1) # Ktop will determine influx in every layer Ktop[0] is at surface layer (set to 0)
+                MKbot = np.zeros(bottom+1) # Kbot will determine outflux in every layer Kbot[-1] is at bottom layer (set to 0)
+                ### Layers where MKdom is set to 0: thick ice layers and fully saturated layers, and the layer above each ###
+                if impermeability == 1 and len(ice_layers[0]) > 0 : #if we use impermeability of thick ice layers
+                    MKzero = np.concatenate((np.asarray(thick_ice).astype(int),np.asarray(sat_layers).astype(int)))
+                else:
+                    MKzero = np.asarray(sat_layers).astype(int)
+                MKzero = MKzero[MKzero<=bottom]
+                MKzero = np.union1d(MKzero,MKzero[MKzero>0]-1) # the layer above is required for low value of MKtop[ii]
+            while (np.max(abs(delta_Mtheta[0:(bottom+1)][MeffSat[0:(bottom+1)]<0.99]),initial=0.) > crtn_theta or Miteration<2 or np.max(abs(MB_Merror[0:(bottom+1)]))>crtn_MB or np.max(abs(delta_Mhead2[0:(bottom+1)][MeffSat[0:(bottom+1)]>=0.99]),initial=0.) > crtn_head) and Mflag==0 and bottom>0:
+            # we append a 0 value for the criterion check because this avoids error using max in case no single layer 
+            ##### Iterative loop for RE in MFdom #####
+            # 3 conditions: difference below convergence criterion, min 2 iterations, special case flag is not on
+                ### "center of layers = nodes" approach, as Wever 2014 and D'Amboise 2017 --> staggering ###
+                Mhead_imin1[1:] = Mhead[0:bottom] # Mhead vector staggered 1 level lower
+                Mhead_iplus1[0:nshift] = Mhead[1:(nshift+1)] # Mhead vector staggered 1 level higher
                 
                 ### Hydraulic conductivity of every layer [Wever 2014 (11)] ###
-                MKdom = Ksat[0:(bottom+1)] * MeffSat[0:(bottom+1)]**0.5 * (1-(1-MeffSat[0:(bottom+1)]**(1/m_vG[0:(bottom+1)]))**m_vG[0:(bottom+1)])**2 # (>0) [m s-1]
+                MKdom = Ksatdom * MeffSat[0:(bottom+1)]**0.5 * (1-(1-MeffSat[0:(bottom+1)]**inv_mdom)**mdom)**2 # (>0) [m s-1]
                 #MKdom = 1*MK[0:(bottom+1)] # hydraulic saturation only on our calculation domain
                 
-                if impermeability == 1 and len(ice_layers[0]) > 0 : #if we use impermeability of thick ice layers
-                    for iifl in thick_ice: # for all the layers that are part of thick ice layers
-                        ii = int(iifl) # convert index to integer
-                        if ii <= bottom:
-                            MKdom[ii] = 0. # set very low value of hydraulic conductivity
-                            if ii > 0:
-                                MKdom[ii-1] = 0. # required for low value of MKtop[ii]
-                                
-                if len(sat_layers) > 0 : # make fully saturated layers impermeable
-                    for iifl in sat_layers: # for all fully saturated layers
-                        ii = int(iifl) # convert index to integer
-                        if ii <= bottom:
-                            MKdom[ii] = 0. # set very low value of hydraulic conductivity
-                            if ii > 0:
-                                MKdom[ii-1] = 0. # required for low value of MKtop[ii]  
+                MKdom[MKzero] = 0. # impermeable thick ice layers and fully saturated layers
                 
                 ### Hydraulic conductivity at the interfaces ###                                
-                MKup         = np.delete(MKdom,-1) # K values except last layer -> 1 element shorter than K
-                MKdown       = np.delete(MKdom,0) # K values except first layer -> 1 element shorter than K
                 ## Upstream weighted mean for MK at interfaces: Forsyth 1995 (15), Szymkiewicz 2009 (3c)
-                MK_inter     = MKup # Take value of layer above
-                otherMK = np.where((Mhead_old[1:(bottom+1)]-Mhead_old_imin1[1:(bottom+1)])/zstepdom[1:] -1 >0) # Szymkiewicz 2009 (3c)
-                MK_inter[otherMK[0]] = MKdown[otherMK[0]] # in these case, take value of layer below
+                MKtop[1:]    = MKdom[0:bottom] # Take value of layer above
+                MKtop[1:][otherMK[0]] = MKdom[1:][otherMK[0]] # in these case, take value of layer below
+                MKbot[0:bottom] = MKtop[1:]
                 
-                MKtop        = np.append(0,MK_inter) # Ktop will determine influx in every layer Ktop[0] is at surface layer (set to 0)
-                MKbot        = np.append(MK_inter,0) # Kbot will determine outflux in every layer Kbot[-1] is at bottom layer (set to 0)
                 
                 ### Calculate analytically derivative of theta with respect to head (Ci in Zarba 1988 (3.10) and Celia 1990 (17)) ###
-                Mdtheta_dh[0:(bottom+1)] = -1* (Mtheta_sat[0:(bottom+1)]-Mthetar[0:(bottom+1)])/Sc[0:(bottom+1)] * \
-                    (-m_vG[0:(bottom+1)]*n_vG[0:(bottom+1)]*alpha_vG[0:(bottom+1)]**n_vG[0:(bottom+1)]) * (abs(Mhead[0:(bottom+1)]))**(n_vG[0:(bottom+1)]-1) / (1+(alpha_vG[0:(bottom+1)]*(abs(Mhead[0:(bottom+1)])))**n_vG[0:(bottom+1)])**(m_vG[0:(bottom+1)]+1)
+                Mdtheta_dh[0:(bottom+1)] = Mdtheta_dh_factor * (abs(Mhead[0:(bottom+1)]))**ndom_minus1 / (1+(alphadom*(abs(Mhead[0:(bottom+1)])))**ndom)**mdom_plus1
                 ##-1* as we use absolute value of head which is negative
                 
                 ### Flux calculations (part 1) ###
-                Mqbot = MKbot*((Mhead[0:(bottom+1)]-Mhead_iplus1[0:(bottom+1)])/zstepdom_iplus1+1) # flux at bottom of every layer [m/s]
-                Mqtop = MKtop*((Mhead_imin1[0:(bottom+1)]-Mhead[0:(bottom+1)])/zstepdom+1) # flux at top of every layer (simply staggered with respect to Mqbot) [m/s]
+                Mqbot = MKbot*((Mhead[0:(bottom+1)]-Mhead_iplus1)/zstepdom_iplus1+1) # flux at bottom of every layer [m/s]
+                Mqtop = MKtop*((Mhead_imin1-Mhead[0:(bottom+1)])/zstepdom+1) # flux at top of every layer (simply staggered with respect to Mqbot) [m/s]
                 Mqtop[0] = Mliq_in # flux boundary condition [m/s]
                 Mqbot[-1] = Mliq_out # flux boundary condition [m/s]
                 
@@ -507,20 +514,18 @@ def resingledomain(self,iii):
                 #         ex: alpha(CFM) = beta(ZARBA) (spatially) but head_stagdown(CFM) = hi+1(ZARBA)
         
                 # Intermediary calculations #
-                Malpha = MKtop/(dzdom*zstepdom)
-                Mbeta  = MKbot/(dzdom*zstepdom_iplus1)
+                Malpha = MKtop/dz_zstepdom
+                Mbeta  = MKbot/dz_zstepdom_iplus1
                 Mgamma = (MKtop-MKbot)/dzdom
                 Mphi   = (Mdtheta_dh[0:(bottom+1)])/Mdeltat
             
                 # Diagonals of the matrix: a is sub, b is principal, c is sup #
-                a_diag = -1*Malpha
-                a_diag = np.delete(a_diag,0)
+                a_diag = -1*Malpha[1:]
                 b_diag = Malpha+Mbeta+Mphi 
-                c_diag = -1*Mbeta
-                c_diag = np.delete(c_diag,-1)
+                c_diag = -1*Mbeta[:-1]
                 
                 # Calculation of the residual (right-hand side of the equation) #
-                Rd = (Mtheta_old[0:(bottom+1)]-Mtheta[0:(bottom+1)])/Mdeltat - Malpha*(Mhead[0:(bottom+1)]-Mhead_imin1[0:(bottom+1)]) - Mbeta*(Mhead[0:(bottom+1)]-Mhead_iplus1[0:(bottom+1)]) + Mgamma 
+                Rd = (Mtheta_old[0:(bottom+1)]-Mtheta[0:(bottom+1)])/Mdeltat - Malpha*(Mhead[0:(bottom+1)]-Mhead_imin1) - Mbeta*(Mhead[0:(bottom+1)]-Mhead_iplus1) + Mgamma 
                 
                 # Surface boundary condition: constant flux [Zarba (1988) Table 3.2]
                 Rd[0] = (Mtheta_old[0]-Mtheta[0])/Mdeltat - Mbeta[0]*(Mhead[0]-Mhead_iplus1[0]) - MKbot[0]/dz[0] + Mliq_in/dz[0]
@@ -537,19 +542,18 @@ def resingledomain(self,iii):
                 
                 ### Assign new value to pressure head ###
                 Mhead[0:(bottom+1)] = Mhead[0:(bottom+1)] + delta_Mhead #[m]
-                Mtheta[0:(bottom+1)] = Mthetar[0:(bottom+1)] + (Mtheta_sat[0:(bottom+1)]-Mthetar[0:(bottom+1)])*(1/Sc[0:(bottom+1)])*(1+(alpha_vG[0:(bottom+1)]*(abs(Mhead[0:(bottom+1)])))**n_vG[0:(bottom+1)])**(-m_vG[0:(bottom+1)]) # []
+                Mtheta[0:(bottom+1)] = Mthetardom + Mtheta_range_Sc*(1+(alphadom*(abs(Mhead[0:(bottom+1)])))**ndom)**minus_mdom # []
                 
                 
-                MeffSat[0:(bottom+1)] = (Mtheta[0:(bottom+1)]-Mthetar[0:(bottom+1)])/(Mtheta_sat[0:(bottom+1)]-Mthetar[0:(bottom+1)]) # []
+                MeffSat[0:(bottom+1)] = (Mtheta[0:(bottom+1)]-Mthetardom)/Mtheta_range # []
                 Mlwc[0:(bottom+1)]   = Mtheta[0:(bottom+1)]*dz[0:(bottom+1)] # [m]            
                 
                 delta_Mtheta[0:(bottom+1)] = Mtheta[0:(bottom+1)]-Mtheta_previous[0:(bottom+1)]
                 delta_Mhead2[0:(bottom+1)] = Mhead[0:(bottom+1)]-Mhead_previous[0:(bottom+1)] # Useful if head artificially adjusted (eg to minimum value), normally delta_Mhead2==delta_Mhead
                 
                 ### Flux calculations (part 2) ###
-                change_Mlwc = Mlwc-Mlwc_old # change in lwc over the time step [m]
-                MB_Merror = Mqbot*Mdeltat+change_Mlwc[0:(bottom+1)]-Mqtop*Mdeltat # change in lwc not explained by flux discretisation [m]
-                totMB_Merror = sum(MB_Merror) # sum of the errors in whole column [m]
+                change_Mlwc = Mlwc[0:(bottom+1)]-Mlwc_old[0:(bottom+1)] # change in lwc over the time step [m]
+                MB_Merror = Mqbot*Mdeltat+change_Mlwc-Mqtop*Mdeltat # change in lwc not explained by flux discretisation [m]
         
                 Miteration += 1 # count iterations
                 
@@ -629,7 +633,7 @@ def resingledomain(self,iii):
             lwc_min_fr = theta_min*dz # Thus we set minimal water amount that must remain after refreezing to theta_min
    
         rho,Tz,Mhead,Mtheta,Mthetar,MeffSat,Mlwc,Mtheta_sat,Ptheta,PeffSat,Plwc,Ptheta_sat,Ksat,theta_sat,alpha_vG,n_vG,m_vG,Sc,totrefrozen_lwc,refrozenlay,totrunoff = \
-            Mrefreezing(dz,zstep,rho,grain,Tz,Mthetar_old,Mlwc,lwc_min_fr,Ptheta,PeffSat,Plwc,h_e,bigF,mu,crtn_theta,rhoimp,totrefrozen_lwc,refrozenlay,totrunoff)
+            Mrefreezing(dz,zstep,rho,grain,Tz,Mthetar_old,Mlwc,lwc_min_fr,Ptheta,PeffSat,Plwc,h_e,bigF,mu,crtn_theta,rhoimp,totrefrozen_lwc,refrozenlay,totrunoff,alpha_vG,n_vG,m_vG,Sc,Ksat)
     
         
         ## Runoff from Zuo and Oerlemans formula ##
@@ -647,7 +651,7 @@ def resingledomain(self,iii):
         ### Proceed to refreezing ###
         ##Note that this has to be done after the runoff to avoid emptying aquifer
         rho,Tz,Mhead,Mtheta,Mthetar,MeffSat,Mlwc,Mtheta_sat,Ptheta,PeffSat,Plwc,Ptheta_sat,Ksat,theta_sat,alpha_vG,n_vG,m_vG,Sc,totrefrozen_lwc,refrozenlay,totrunoff = \
-            Mrefreezing(dz,zstep,rho,grain,Tz,Mthetar_old,Mlwc,lwc_min_fr,Ptheta,PeffSat,Plwc,h_e,bigF,mu,crtn_theta,rhoimp,totrefrozen_lwc,refrozenlay,totrunoff)
+            Mrefreezing(dz,zstep,rho,grain,Tz,Mthetar_old,Mlwc,lwc_min_fr,Ptheta,PeffSat,Plwc,h_e,bigF,mu,crtn_theta,rhoimp,totrefrozen_lwc,refrozenlay,totrunoff,alpha_vG,n_vG,m_vG,Sc,Ksat)
         
     ### Check for mass conservation ###
     lwcerror_abs = sum(Mlwc)+sum(Plwc)+totrefrozen_lwc-totlwc0-totflux+totrunoff #total error of lwc with respect to initial state and fluxes
