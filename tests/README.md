@@ -126,6 +126,19 @@ Both front functions take the cold degrees of the firn ahead of the front. They 
 - In `darcyscheme`, `excess_from_conduction` and `excess_from_conduction_runoff` count the excess, the runoff of the limit is in `runoff`, the water budget closes at 1e-12 and the check `density_above_ice` passes. "step" makes no excess and records no such check.
 - A thin cold node 0 (0.16 mm) with a small steady input (0.125 mm of water over 288 sub-steps of 300 s, `melt_strict` true): with the key at 1 mm, node 0 is never impermeable, nothing runs off and the check passes. With the key at 0, node 0 becomes a lens and water runs off, which shows that the test sees the fault.
 
+`test_darcy_leaky_lenses.py` checks the leaky ice lenses of `darcyscheme` (`LeakyLenses_darcy`, implicit flow step). The scheme tests run short synthetic columns with one lens of 20 to 40 mm in firn at the melting point. The grain radius is small, so that the conductivity limits the flow.
+
+- The pass factor `leaky_lens_state` is h = exp(-D / L) for each run of lens nodes. It does not depend on the number of nodes. Each run has its own value, a node can have its own 1 / L, and a run that reaches the bottom node (or a lid that does) never leaks.
+- On a column where K limits the flow, the water that passes a lens in two days is the same at sub-steps of 3600, 1800 and 900 s (1 %), with and without lateral runoff. A smaller decay length passes less water.
+- With lateral runoff, the ratio of the water below the lens to the lateral runoff is h divided by `slope_proxy_darcy`, to 2 %, at sub-steps of 1800 s and 300 s.
+- A lens of 20 mm in one node and in five nodes of 4 mm passes the same water after six days, to 1 %.
+- A lens at node 0 passes h times the input of one sub-step into the column. The rest is runoff and is in `surface_lid_runoff`. A sealed lid runs all the input off.
+- With the key off, or absent, the arrays and the runoff are identical, bit for bit, even with a decay length set.
+- A decay length of 1e-6 m gives the closed lens with runoff (runoff and water to 1e-4). A decay length of 1000 m passes the water at the rate of the node above the lens.
+- The water budget closes to 1e-12 with the leak on, with a lens at node 0 or at depth, with melt and cold firn, and with the merge of a thin partial node.
+- `ThickImp_darcy` is ignored with the leak on: a thin dense run is a lens and passes less than with the leak off.
+- The validator stops `LeakyLenses_darcy` with the explicit flow step, with lateral runoff and `ZuoOerlemans`, and for a decay length of 0 or less. It warns if `ThickImp_darcy` is above 0. `darcyscheme` stops for the same settings.
+
 ## Compare two commits
 
 `compare_commits.py` checks that two commits give the same model results. Run it by hand before you close a change that must keep the results. Put the result in the PR description. Commit your work first, because the script reads commits only.
