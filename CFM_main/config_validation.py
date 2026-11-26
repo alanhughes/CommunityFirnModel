@@ -104,7 +104,7 @@ ALLOWED_VALUES = {
 }
 
 # Optional keys that must be a boolean.
-BOOLEAN_KEYS = ('step_timing',)
+BOOLEAN_KEYS = ('step_timing', 'LeakyLenses_darcy')
 
 # Keys that hold lists whose elements are validated against ALLOWED_VALUES.
 LIST_VALUED_KEYS = {'outputs', 'iso'}
@@ -181,7 +181,7 @@ KNOWN_KEYS = {
     'snapshot_fraction_darcy', 'flow_step_darcy', 'dtsub_implicit_darcy',
     'capillary_implicit_darcy', 'capillary_pressure_darcy',
     'melt_split_darcy', 'melt_peak_rate_darcy', 'melt_peak_hour_darcy', 'conduction_interval_darcy',
-    'min_partial_node_dz_darcy',
+    'min_partial_node_dz_darcy', 'LeakyLenses_darcy', 'LensDecayLength_darcy',
     # SEB
     'SEB', 'SEB_TL_thick', 'albedo_method', 'albedo_factor', 'albedo_snow', 'albedo_ice', 'albedo_rho_snow',
     'albedo_rho_ice', 'albedo_carbon', 'albedo_cloud_tau', 'albedo_grain_depth', 'albedo_latitude', 'albedo_longitude',
@@ -324,6 +324,23 @@ def validate_config(c, config_path=None):
         if isinstance(dz_min, bool) or not isinstance(dz_min, (int, float)) or not dz_min >= 0:
             errors.append("key 'min_partial_node_dz_darcy' should be a number of 0 or more (m; 0 is off); got {!r}".format(dz_min))
 
+    # 3c3. Leaky ice lenses of the darcy scheme. A lens passes a part of the water: a factor exp(-D / L)
+    # on a conductance, with D the ice thickness of the lens and L = 'LensDecayLength_darcy'. The factor
+    # exists only in the implicit flow step. With lateral runoff, the node above the lens has one joint
+    # solve for the two exits, and that needs the 'Darcy' runoff (a conductivity, not the time scale of
+    # 'ZuoOerlemans'). The checks apply only when the darcy scheme runs.
+    if 'LensDecayLength_darcy' in c:
+        decay_length = c['LensDecayLength_darcy']
+        if isinstance(decay_length, bool) or not isinstance(decay_length, (int, float)) or not decay_length > 0:
+            errors.append("key 'LensDecayLength_darcy' should be a number above 0 (m); got {!r}".format(decay_length))
+    if c.get('MELT') and c.get('liquid') == 'darcy' and c.get('LeakyLenses_darcy') is True:
+        if c.get('flow_step_darcy', 'explicit') != 'implicit_gravity':
+            errors.append("'LeakyLenses_darcy' is true, which needs 'flow_step_darcy' to be 'implicit_gravity'")
+        if c.get('lat_runoff_darcy', True) and c.get('runoff_method_darcy', 'Darcy') != 'Darcy':
+            errors.append("'LeakyLenses_darcy' and 'lat_runoff_darcy' are true, which needs 'runoff_method_darcy' to be 'Darcy'; "
+                          "got {!r}. With 'ZuoOerlemans' the runoff is a time scale, not a conductivity, so the joint solve "
+                          "of the node above the lens does not fit.".format(c['runoff_method_darcy']))
+
     # 3d. Conduction in each sub-step of the darcy scheme.
     # Conduction in the sub-steps needs the implicit flow step (the explicit sub-step can be 60 s or less,
     # and thin nodes affect it). The heat solve must be on and driven by the model (not manualT, and
@@ -376,6 +393,17 @@ def validate_config(c, config_path=None):
         elif c.get('DownToIce', False):
             warnings.append(
                 "'LeakyLenses' is ignored when 'DownToIce' is true")
+
+    if c.get('LeakyLenses_darcy') is True:
+        if c.get('MELT', False) and c.get('liquid', 'bucket') != 'darcy':
+            warnings.append(
+                "'LeakyLenses_darcy' is only used by the darcy scheme; it has no effect "
+                "with liquid = {!r}".format(c.get('liquid', 'bucket')))
+        elif c.get('ThickImp_darcy', 0) > 0:
+            warnings.append(
+                "'ThickImp_darcy' is {!r}, but 'LeakyLenses_darcy' is true: the scheme ignores it and uses 0 "
+                "(every node denser than 'RhoImp_darcy' is a lens, and the pass factor handles the thin ones)"
+                .format(c['ThickImp_darcy']))
 
     if c.get('IceMeltFactor', 1.0) != 1.0:
         if not c.get('MELT', False):

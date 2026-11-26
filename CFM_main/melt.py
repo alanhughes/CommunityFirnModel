@@ -21,7 +21,7 @@ from darcy_funcs import runoffDarcy
 from darcy_funcs import flux_bisection
 from darcy_funcs import flux_newtonraphson
 from darcy_implicit import (capillary_implicit_step, capillary_interface_terms, implicit_gravity_sweep,
-                            implicit_lateral_runoff, nodes_with_lateral_runoff)
+                            implicit_lateral_runoff, leaky_lens_state, nodes_with_lateral_runoff)
 
 '''
 Functions to handle meltwater percolation through the firn column.
@@ -990,7 +990,8 @@ _DARCY_DEFAULTS = {
     'melt_split_darcy': 'uniform', 'melt_peak_rate_darcy': 2.8e-7, 'melt_peak_hour_darcy': 12.,
     'conduction_interval_darcy': 'step',
     'min_partial_node_dz_darcy': 0.,   # [m]; 0: off. The melt removal of each sub-step leaves one node partly melted (the partial node, the new node 0). If its thickness is below this value, it merges into the node below.
-}  # the values the scheme used before these options were configurable (snapshot_fraction_darcy, flow_step_darcy, dtsub_implicit_darcy, capillary_implicit_darcy, capillary_pressure_darcy, melt_split_darcy, melt_peak_rate_darcy, melt_peak_hour_darcy, conduction_interval_darcy and min_partial_node_dz_darcy are new)
+    'LeakyLenses_darcy': False, 'LensDecayLength_darcy': 0.1,   # leaky ice lenses (implicit flow step only); the length is a placeholder [m]
+}  # the values the scheme used before these options were configurable (snapshot_fraction_darcy, flow_step_darcy, dtsub_implicit_darcy, capillary_implicit_darcy, capillary_pressure_darcy, melt_split_darcy, melt_peak_rate_darcy, melt_peak_hour_darcy, conduction_interval_darcy, min_partial_node_dz_darcy, LeakyLenses_darcy and LensDecayLength_darcy are new)
 _KSAT_LAWS_DARCY = ('Calonne', 'power_law')        # values of Ksat_darcy
 _KREL_LAWS_DARCY = ('vanGenuchten', 'power_law')   # values of krel_darcy
 _FLOW_STEPS_DARCY = ('explicit', 'implicit_gravity')   # values of flow_step_darcy
@@ -1259,13 +1260,29 @@ def _melt_schedule(melt_mass_tot, timetot, dtsub, peak_rate, peak_hour):
 
 def _implicit_flow_step(self, liq_input, imptop, imp, ncv, rg, rhodcy, phi, phidcy, theta_s, LWC_i, cp_i, dtsub,
                         Ksat_law, Ksat_k0, viscosity, krel_law, krel_exponent, lat_runoff, slope_proxy,
-                        runoff_method, capillary_head=None):
+                        runoff_method, capillary_head=None, leak=None):
     '''
     One sub-step of the implicit gravity flow of darcyscheme (flow_step_darcy "implicit_gravity").
     It changes self.LWC. The arguments are the quantities of the sub-step in darcyscheme. cp_i is
     the specific heat of ice that the refreezing block of that sub-step uses [J kg-1 K-1].
     capillary_head is h_c = c / (rho_w g) of the capillary step [m], or None for no capillary
     flow. The capillary step runs after the sweep and before the lateral runoff.
+
+    leak is None (every lens seals) or the LensLeak of leaky_lens_state for this sub-step (leaky
+    lenses). Then, for each leaky run of lens nodes with pass factor h:
+
+    - The last permeable node above the run (node a) is not blocked. The sweep solves its outflow
+      once, with the rate (h + s) K, where K is the saturated conductivity of node a and s is
+      slope_proxy. With lateral runoff, the share s / (h + s) of the outflow leaves sideways and
+      the rest crosses the run into the next permeable node. Without lateral runoff, the rate is
+      h K and all the outflow crosses the run. The lateral pass after the capillary step does not
+      act on node a, so that the lateral exit has no second solve. The saturated stack above
+      node a keeps that pass.
+    - A run at node 0 (the lid) passes the share h of the input of the sub-step into the column.
+      The share 1 - h leaves at the surface, as the whole input does for a sealed lid.
+    - The capillary step stays closed at every lens node.
+
+    A run that reaches the bottom node is sealed (leaky_lens_state leaves it out).
 
     Returns
     -------
@@ -1277,7 +1294,10 @@ def _implicit_flow_step(self, liq_input, imptop, imp, ncv, rg, rhodcy, phi, phid
     solves : int
         Number of root solves of the sweep.
     '''
-    if imptop[0] == 0:
+    if leak is not None and leak.lid_pass_factor is not None:
+        runoff0       = (1. - leak.lid_pass_factor) * liq_input   # leaky lens at the surface: the share 1 - h of the input runs off
+        surface_input = leak.lid_pass_factor * liq_input
+    elif imptop[0] == 0:
         runoff0       = 1 * liq_input   # impermeable lens at the surface: all input runs off
         surface_input = 0.
     else:
@@ -1299,6 +1319,17 @@ def _implicit_flow_step(self, liq_input, imptop, imp, ncv, rg, rhodcy, phi, phid
     blocked[imp] = True
     blocked[imp[imp > 0] - 1] = True                   # the node above each impermeable node
     blocked[-1] = True                                 # bottom node
+    rate = dtsub * bigk_s                              # largest outflow of each node in the sub-step [m]
+    passes = lateral_fraction = lateral_sweep = None
+    if leak is not None:
+        blocked[leak.node_above] = False               # the node above a leaky run has an outflow of its own
+        passes = leak.in_leaky_run
+        lateral_sweep = np.zeros(ncv)                  # lateral runoff of the nodes above a leaky run [m]
+        if lat_runoff:
+            rate = np.where(leak.node_above, rate * (leak.pass_factor + slope_proxy), rate)         # one solve, two exits
+            lateral_fraction = np.where(leak.node_above, slope_proxy / (leak.pass_factor + slope_proxy), 0.)
+        else:
+            rate = np.where(leak.node_above, rate * leak.pass_factor, rate)
 
     # Water that the refreezing block below will freeze in each node: it does not flow on.
     cold_content = cp_i * self.mass * (T_MELT - self.Tz)                    # cold content of nodes [J]
@@ -1307,8 +1338,8 @@ def _implicit_flow_step(self, liq_input, imptop, imp, ncv, rg, rhodcy, phi, phid
     lwc_held     = np.maximum(0., refr_pot) / RHO_W_KGM                     # [m we]
 
     self.LWC, surface_excess, solves = implicit_gravity_sweep(
-        self.LWC, lwc_capacity, LWC_i, lwc_saturated, dtsub * bigk_s, krel_law, krel_parameter,
-        surface_input, blocked, lwc_held)
+        self.LWC, lwc_capacity, LWC_i, lwc_saturated, rate, krel_law, krel_parameter,
+        surface_input, blocked, lwc_held, passes, lateral_fraction, lateral_sweep)
     runoff0 = runoff0 + surface_excess   # water that the column cannot take
 
     if capillary_head is not None:
@@ -1320,12 +1351,16 @@ def _implicit_flow_step(self, liq_input, imptop, imp, ncv, rg, rhodcy, phi, phid
         runoff0 = runoff0 + surface_excess   # water that the capillary flow pushes out at the surface
 
     runoff1 = 0.
+    if leak is not None:
+        runoff1 = np.sum(lateral_sweep)   # lateral runoff of the joint solve of the nodes above leaky runs (zero without lateral runoff)
     if lat_runoff:
         ### Lateral runoff on the state after the sweep and the capillary step. Water that the refreezing freezes, and the
         ### irreducible water, stay in the node.
         lwc_floor     = np.minimum(self.LWC, LWC_i + lwc_held)
         theta_e_after = (self.LWC - LWC_i) / (lwc_saturated - LWC_i)    # effective saturation after the sweep
         runoff_nodes  = nodes_with_lateral_runoff(imptop, theta_e_after, ncv)
+        if leak is not None:
+            runoff_nodes = runoff_nodes[~leak.node_above[runoff_nodes]]   # their lateral runoff is in the sweep
         runoff_nodes  = runoff_nodes[self.LWC[runoff_nodes] > lwc_floor[runoff_nodes]]
         if runoff_method == 'ZuoOerlemans':
             rfout = runoffZuoOerlemans(dtsub, slope_proxy, np.maximum(0, self.LWC - LWC_i), runoff_nodes)
@@ -1338,7 +1373,7 @@ def _implicit_flow_step(self, liq_input, imptop, imp, ncv, rg, rhodcy, phi, phid
             sys.exit()
         rfout = np.minimum(rfout, self.LWC - lwc_floor)   # runoff cannot take a node below its floor
         self.LWC = self.LWC - rfout
-        runoff1 = np.sum(rfout)
+        runoff1 = runoff1 + np.sum(rfout)
 
     return runoff0, runoff1, solves
 ### end _implicit_flow_step ###
@@ -1622,6 +1657,43 @@ def darcyscheme(self,iii):
         - If conduction_interval_darcy is "substep" and the key is 0, the scheme prints a warning once.
         Typical values: 1 mm to 4 mm (about the thickness of new snow).
 
+    LeakyLenses_darcy : bool
+        Default False: every ice lens is a seal (water that reaches it runs off sideways or fills the
+        firn above). True: a lens passes a part of the water. It needs flow_step_darcy
+        "implicit_gravity". With the key on, the scheme sets ThickImp_darcy to 0: every node denser
+        than RhoImp_darcy is a lens, and the pass factor handles the thin ones. The pass factor of a
+        run of lens nodes (contiguous nodes with a density of RhoImp_darcy or more) is
+
+            h = exp(-D / L),   D = ice thickness of the run,   L = LensDecayLength_darcy,
+
+        so h does not depend on the number of nodes of the run. The scheme computes h again in each
+        sub-step from the lenses of that sub-step. A run that reaches the bottom node never leaks.
+        What h does is a factor on a flux (a conductance), never a share of the stored water of a
+        sub-step, so the water that passes in a day does not depend on the sub-step:
+        - The last permeable node above a run (node a) has its own outflow, from its own conductivity
+          and water, in the same implicit solve as the other nodes. The lens nodes have no outflow and
+          store no water. The water that leaves node a crosses the run and enters the first permeable
+          node below it. With lat_runoff_darcy true, node a has the rate (h + s) K, with s the
+          slope_proxy_darcy. The share h / (h + s) of its outflow goes down and the share s / (h + s)
+          leaves sideways. The lateral runoff pass after the capillary step does not act on node a.
+          The other nodes of a saturated stack above node a keep that pass. With lat_runoff_darcy
+          false, the rate is h K and all the outflow goes down. The solve does not take node a below
+          its irreducible water plus the water that its cold content freezes.
+        - A run at node 0 (a lid) passes the share h of the input of the sub-step. The surface has no
+          store, so the split occurs in the same sub-step. The rest (1 - h) is runoff. A lid that
+          reaches the bottom node passes nothing.
+        - The capillary step stays closed at every lens node (a lens has no pore space).
+        - Water that the permeable nodes below a run cannot take goes up through the run, to node a.
+        Needs runoff_method_darcy "Darcy" if lat_runoff_darcy is true.
+
+    LensDecayLength_darcy : float [m]
+        Default 0.1. The decay length L of the pass factor of LeakyLenses_darcy. It must be above 0.
+        The default is a placeholder, not a calibrated value. L does not have the meaning of the key
+        LensDecayLength of bucket. In bucket, exp(-D / L) is the share of the held water that passes
+        in one model step. Here it is a factor on a conductance, and the share of the water that
+        passes depends on K, on the slope and on the sub-step: about h / (h + s) at depth (with the
+        water that node a has), and h at the surface.
+
     capillary_pressure_darcy : float [Pa]
         The coefficient c of p_c = c / S. Default 700 (gamma / d_p of Meyer and Hewitt, 2017).
         It is one value for the whole column. It is not linked to Ksat_k0_darcy: if you
@@ -1724,7 +1796,18 @@ def darcyscheme(self,iii):
     flow_step       = _darcy_option(self.c, 'flow_step_darcy')      # 'explicit' (limiting flux) or 'implicit_gravity'
     capillary_law   = _darcy_option(self.c, 'capillary_implicit_darcy')  # 'none' or 'power_law', implicit step only
     melt_split      = _darcy_option(self.c, 'melt_split_darcy')     # 'uniform' or 'burst' (implicit step only)
+    leaky_lenses    = _darcy_option(self.c, 'LeakyLenses_darcy')    # lenses pass a part of the water (implicit step only) [True/False]
+    lens_decay_length = _darcy_option(self.c, 'LensDecayLength_darcy')   # [m] decay length L of the pass factor exp(-D / L); a placeholder, not calibrated
     ### END USER CHOICES ###
+    if leaky_lenses:
+        if flow_step != 'implicit_gravity':
+            raise ValueError('LeakyLenses_darcy needs flow_step_darcy "implicit_gravity".')
+        if lat_runoff and runoff_method != 'Darcy':
+            raise ValueError('LeakyLenses_darcy with lat_runoff_darcy true needs runoff_method_darcy "Darcy".')
+        if not lens_decay_length > 0:
+            raise ValueError(f'LensDecayLength_darcy is {lens_decay_length}. It must be above 0 m.')
+        ThickImp = 0.   # every dense node is a lens; the pass factor handles the thin ones
+        inverse_decay_length = np.full(len(self.dz), 1. / lens_decay_length)   # 1 / L of each node [m-1]
     if Ksat_law not in _KSAT_LAWS_DARCY:
         raise ValueError(f'Ksat_darcy is "{Ksat_law}". It must be one of {_KSAT_LAWS_DARCY}.')
     if krel_law not in _KREL_LAWS_DARCY:
@@ -1938,9 +2021,15 @@ def darcyscheme(self,iii):
 
         rho_lens0 = np.copy(self.rho)  # rho snapshot used to detect lens-distribution changes at the next sub-step
 
-        if imptop[0] == 0:   # impermeable lens at node 0: the flow step sends all input to runoff; the count only reads the state
+        leak = None   # None: every lens seals
+        if leaky_lenses:
+            lens_nodes = np.zeros(ncv, dtype=bool)
+            lens_nodes[imp] = True
+            leak = leaky_lens_state(lens_nodes, self.dz, inverse_decay_length)   # from the lenses of this sub-step
+
+        if imptop[0] == 0:   # impermeable lens at node 0: the flow step sends the input to runoff (all of it, or the share 1 - h of a leaky lid); the count only reads the state
             surface_lid_substeps += 1
-            surface_lid_runoff += liq_input
+            surface_lid_runoff += liq_input if (leak is None or leak.lid_pass_factor is None) else (1. - leak.lid_pass_factor) * liq_input
 
         ### Define all Darcy-scheme variables ###
         rhodcy = np.minimum(self.rho, rholim_dcy)   # cap density to allow residual percolation through ice lenses
@@ -2179,7 +2268,7 @@ def darcyscheme(self,iii):
             runoff0, runoff1, solves = _implicit_flow_step(
                 self, liq_input, imptop, imp, ncv, rg, rhodcy, phi, phidcy, theta_s, LWC_i, cp_i, dtsub,
                 Ksat_law, Ksat_k0, viscosity, krel_law, krel_exponent, lat_runoff, slope_proxy, runoff_method,
-                capillary_head)
+                capillary_head, leak=leak)
             root_solves += solves
 
             ifl = np.zeros(ncv, dtype=bool)   # no limiting flux: the sub-step adaptation below does not apply
