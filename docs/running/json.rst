@@ -1229,6 +1229,22 @@ dtsub_implicit_darcy
   :default: ``1800``
   :units: :math:`\textrm{s}`
 
+capillary_implicit_darcy
+------------------------
+  Capillary flow in the implicit gravity step. ``none``: gravity flow only. ``power_law``: capillary flow with the pressure :math:`p_c = c / S` of Meyer and Hewitt (2017), after the gravity flow of each sub-step. The key applies only with **flow_step_darcy** ``implicit_gravity``. With ``explicit``, the key has no effect and the model prints a message once in each run. Any other value stops the run. See :ref:`darcy-capillary-step`. The capillary step uses the relative conductivity :math:`k_r = S^2`. If **krel_darcy** is not a power law with exponent 2, the gravity flow and the capillary flow use different relative conductivities, and the model prints a message once in each run.
+
+  :type: ``string``
+  :default: ``none``
+  :options: ``none``, ``power_law``
+
+capillary_pressure_darcy
+------------------------
+  The coefficient :math:`c` of the capillary pressure :math:`p_c = c / S`. It is one value for the whole column, and it does not depend on the grain size. It is read only with **flow_step_darcy** ``implicit_gravity`` and **capillary_implicit_darcy** ``power_law``. A value of 0 or less stops the run.
+
+  :type: ``float``
+  :default: ``700``
+  :units: :math:`\textrm{Pa}`
+
 Sublimation
 ~~~~~~~~~~~
 

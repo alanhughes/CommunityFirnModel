@@ -228,6 +228,10 @@ krel_exponent_darcy = 2.0              # exponent of the power law [-] (krel_dar
 # options: explicit, implicit_gravity
 flow_step_darcy = "explicit"
 dtsub_implicit_darcy = 1800.0          # fixed sub-step of the implicit gravity flow [s]; use 3600 s or less (flow_step_darcy implicit_gravity)
+# capillary flow in the implicit gravity step
+# options: none, power_law
+capillary_implicit_darcy = "none"
+capillary_pressure_darcy = 700.0       # coefficient c of the capillary pressure p_c = c / S [Pa] (capillary_implicit_darcy power_law)
 
 ######################################################################
 # Surface energy balance (SEB)

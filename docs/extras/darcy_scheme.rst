@@ -288,6 +288,82 @@ Limits:
   depth later and less sharply. The depth that it reaches stays close to the result with a short
   sub-step. Use a shorter **dtsub_implicit_darcy** to check a result.
 
+.. _darcy-capillary-step:
+
+The capillary step
+~~~~~~~~~~~~~~~~~~
+
+The key **capillary_implicit_darcy** ``power_law`` adds capillary flow to the implicit gravity step.
+The key is off (``none``) by default, and then the implicit step has gravity flow only. The key acts only
+with **flow_step_darcy** ``implicit_gravity``.
+
+In each sub-step, the capillary step runs after the gravity flow and before the lateral runoff.
+It uses the capillary pressure :math:`p_c = c / S` of Meyer and Hewitt (2017), with
+:math:`c` = **capillary_pressure_darcy**.
+
+The floor of a node is the water that does not flow: its irreducible water plus the water that the node can
+refreeze with its cold content (the energy to warm it to 0 °C). The mobile water of a node is its water above
+the floor. :math:`S` is the saturation of the mobile water,
+
+.. math::
+
+    S = \frac{\textrm{water} - \textrm{floor}}{\textrm{saturated} - \textrm{floor}},
+
+where "saturated" is the water in the node at saturation.
+
+The capillary flux is :math:`-K_{sat} h_c \, dS/dz`, with :math:`h_c = c / (\rho_w g)`. Here :math:`\rho_w` is the
+density of water and :math:`g` is the gravitational acceleration. :math:`K_{sat}` is the saturated conductivity
+of the run (:ref:`Ksat_darcy <json-ksat-darcy>`). The conductivity at a face is the harmonic mean of the two
+nodes, weighted by thickness. The step is one linear tridiagonal solve for :math:`S` (backward Euler, no
+iteration).
+
+The rules of the step use these terms:
+
+- A closed node is an impermeable node, or a node whose floor is at or above saturation (for example a very
+  cold node). A closed node exchanges no capillary flow.
+- An active node has its water at or above its floor. It is an unknown of the solve.
+- A sink is a node with water below its floor.
+
+Rules of the step:
+
+- The surface and the bottom of the column have no capillary flow.
+- The solve holds a sink at :math:`S` = 0. A sink takes the water that its neighbours give it, and that
+  water pays its floor first.
+- Floor pass. If the solve leaves a sink above its floor, the excess (water minus floor) moves away from
+  the node that gave it, and pays the floors of the next sinks. The pass keeps the water exactly.
+
+  - Direction: down if the sink received water from above, and up if from below. A sink that received
+    water from both sides keeps its excess.
+  - The water that crosses a face is at most the term G of that face, the water that the face passes in
+    one sub-step for a difference of 1 in saturation.
+  - The walk stops at a closed node, an active node, a sink that is at its floor, the end of the column,
+    or when the excess is spent.
+  - The pass does not help a sink whose next node is dry with a floor of zero (:ref:`IrrVal <json-irrval>`
+    0 and :ref:`ColeouLesaffre <json-coleoulesaffre>` false). The excess then stays in the sink for the
+    sub-step.
+
+- Water above the capacity of a node goes to the node above it. The water that the top node cannot take is
+  surface runoff. Water does not cross a closed node.
+- The solve covers only the groups of active nodes that have mobile water, and the sinks next to them. The
+  solve can put less than 1e-14 m of water in a dry node with a floor of zero. This is a numerical tail. The
+  step moves it to the nearest node above that keeps its water, if no closed node is between them. If there
+  is no such node, the water stays.
+
+Limits:
+
+- The step uses :math:`k_r = S^2`. Set **krel_darcy** ``power_law`` with **krel_exponent_darcy** 2 to
+  make the gravity flow and the capillary flow use the same relative conductivity. With another
+  setting the model prints a message once in each run and the run continues.
+- The step uses one :math:`c` for the whole column. It does not link :math:`c` to the grain size or
+  to :math:`K_{sat}`. If you change **Ksat_darcy**, check that **capillary_pressure_darcy** is still
+  the value you want. The capillary flow is proportional to :math:`K_{sat}`, and :math:`K_{sat}`
+  depends on the grain size and on the law.
+- The floor pass makes the sub-step error at a wetting front smaller, but it does not remove all of it.
+  Use a shorter **dtsub_implicit_darcy** to check a result.
+- With **flow_step_darcy** ``explicit``, the key has no effect. The explicit step includes the
+  pressure-head gradient of the van Genuchten curve in its Darcy flux (see `Darcy flux`_), for downward
+  flow only.
+
 Configuration options
 ======================
 
@@ -359,6 +435,11 @@ bucket scheme, see :doc:`bucket_scheme`) are also read by this scheme.
    * - **dtsub_implicit_darcy**
      - Fixed sub-step of the implicit gravity flow (default 1800 s). Use 3600 s
        or less. The implicit step does not read **dtsub_darcy**.
+   * - **capillary_implicit_darcy**
+     - ``none`` (default) or ``power_law``. Capillary flow in the implicit
+       gravity step. See `The capillary step`_.
+   * - **capillary_pressure_darcy**
+     - Coefficient :math:`c` of :math:`p_c = c / S` (default 700 Pa).
 
 Key variables reference
 =========================
@@ -582,6 +663,8 @@ References
   through layered snow based on new measurements of the water retention
   curve. *Cold Regions Science and Technology*, 64(2), 94-103.
 - Hirashima, H. et al. (2014). https://doi.org/10.1016/j.coldregions.2014.09.004
+- Meyer, C. R. and Hewitt, I. J. (2017). A continuum model for meltwater
+  flow through compacting snow. *The Cryosphere*, 11, 2799-2813. https://doi.org/10.5194/tc-11-2799-2017
 - Szymkiewicz, R. (2009) -- upwind/downwind conductivity selection.
 - Yamaguchi, S. et al. (2010, 2012) -- van Genuchten parameter
   parameterization.
