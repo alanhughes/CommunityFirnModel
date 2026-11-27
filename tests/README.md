@@ -130,14 +130,16 @@ Both front functions take the cold degrees of the firn ahead of the front. They 
 
 - The pass factor `leaky_lens_state` is h = exp(-D / L) for each run of lens nodes. It does not depend on the number of nodes. Each run has its own value, a node can have its own 1 / L, and a run that reaches the bottom node (or a lid that does) never leaks.
 - On a column where K limits the flow, the water that passes a lens in two days is the same at sub-steps of 3600, 1800 and 900 s (1 %), with and without lateral runoff. A smaller decay length passes less water.
-- With lateral runoff, the ratio of the water below the lens to the lateral runoff is h divided by `slope_proxy_darcy`, to 2 %, at sub-steps of 1800 s and 300 s.
-- A lens of 20 mm in one node and in five nodes of 4 mm passes the same water after six days, to 1 %.
+- One sub-step with a wet node above the lens and lateral runoff: the ratio of the water below the lens to the lateral runoff is h / ((1 - h) s), to 1e-6, with s the `slope_proxy_darcy`. The outflow of that node equals the outflow with no lateral runoff and the pass factor h + (1 - h) s.
+- The cap and the path conductivity of the node above the lens. With h = 1 the node drains as a node with no lens, with no lateral runoff, for every `lens_path_density_darcy` (200 to 800 kg/m3). A path more conductive than the node (300 against 400 kg/m3) is capped at the conductivity of the node. A less conductive path (450 or 800) gives h times the conductivity of the node, whatever the density. For a node of 600 kg/m3 a more porous path passes more. `_ksat_at_density` follows the `Ksat_darcy` law, the permeability `Ksat_k0_darcy` and the grain size.
+- A saturated stack above a leaky lens keeps the lateral runoff with the rate multiplied by (1 - h): at h = 1 it equals the column with no lens, and a shorter decay length takes more water from the stack.
+- A lens of 20 mm in one node and in five nodes of 4 mm, in the same firn nodes of 10 mm, passes the same water and gives the same runoff after two days, to 1e-12.
 - A lens at node 0 passes h times the input of one sub-step into the column. The rest is runoff and is in `surface_lid_runoff`. A sealed lid runs all the input off.
-- With the key off, or absent, the arrays and the runoff are identical, bit for bit, even with a decay length set.
-- A decay length of 1e-6 m gives the closed lens with runoff (runoff and water to 1e-4). A decay length of 1000 m passes the water at the rate of the node above the lens.
-- The water budget closes to 1e-12 with the leak on, with a lens at node 0 or at depth, with melt and cold firn, and with the merge of a thin partial node.
+- The default is off: with the key absent, off, or off with a decay length set, the arrays and the runoff are identical, bit for bit. The decay length has no effect with the key off. This does not compare with the code before the leak. The check of the implicit step against the earlier commit is a script of the review.
+- A decay length of 1e-6 m gives the closed lens with runoff (runoff and water to 1e-4). A decay length of 1e12 m (h = 1) gives no lateral runoff and lets the node above the lens drain at its own rate.
+- The water budget closes to 1e-12 with the leak on, with a lens at node 0 or at depth, with and without the capillary step, with melt and cold firn, and with the merge of a thin partial node.
 - `ThickImp_darcy` is ignored with the leak on: a thin dense run is a lens and passes less than with the leak off.
-- The validator stops `LeakyLenses_darcy` with the explicit flow step, with lateral runoff and `ZuoOerlemans`, and for a decay length of 0 or less. It warns if `ThickImp_darcy` is above 0. `darcyscheme` stops for the same settings.
+- The validator stops `LeakyLenses_darcy` with the explicit flow step, with lateral runoff and `ZuoOerlemans`, and for a decay length of 0 or less. It stops `lens_path_density_darcy` outside 0 to 917 kg/m3. It warns if `ThickImp_darcy` is above 0 (only with `MELT` true and `liquid` darcy, and with no error for a value of the wrong type), and if `LensDecayLength_darcy` or `lens_path_density_darcy` is set with the leak off. `darcyscheme` stops for the same settings. A config with the supported combinations has no error.
 
 ## Compare two commits
 

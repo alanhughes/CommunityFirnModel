@@ -181,7 +181,7 @@ KNOWN_KEYS = {
     'snapshot_fraction_darcy', 'flow_step_darcy', 'dtsub_implicit_darcy',
     'capillary_implicit_darcy', 'capillary_pressure_darcy',
     'melt_split_darcy', 'melt_peak_rate_darcy', 'melt_peak_hour_darcy', 'conduction_interval_darcy',
-    'min_partial_node_dz_darcy', 'LeakyLenses_darcy', 'LensDecayLength_darcy',
+    'min_partial_node_dz_darcy', 'LeakyLenses_darcy', 'LensDecayLength_darcy', 'lens_path_density_darcy',
     # SEB
     'SEB', 'SEB_TL_thick', 'albedo_method', 'albedo_factor', 'albedo_snow', 'albedo_ice', 'albedo_rho_snow',
     'albedo_rho_ice', 'albedo_carbon', 'albedo_cloud_tau', 'albedo_grain_depth', 'albedo_latitude', 'albedo_longitude',
@@ -333,6 +333,10 @@ def validate_config(c, config_path=None):
         decay_length = c['LensDecayLength_darcy']
         if isinstance(decay_length, bool) or not isinstance(decay_length, (int, float)) or not decay_length > 0:
             errors.append("key 'LensDecayLength_darcy' should be a number above 0 (m); got {!r}".format(decay_length))
+    if 'lens_path_density_darcy' in c:
+        path_density = c['lens_path_density_darcy']
+        if isinstance(path_density, bool) or not isinstance(path_density, (int, float)) or not 0 < path_density < 917:
+            errors.append("key 'lens_path_density_darcy' should be a number above 0 and below 917 (kg m-3); got {!r}".format(path_density))
     if c.get('MELT') and c.get('liquid') == 'darcy' and c.get('LeakyLenses_darcy') is True:
         if c.get('flow_step_darcy', 'explicit') != 'implicit_gravity':
             errors.append("'LeakyLenses_darcy' is true, which needs 'flow_step_darcy' to be 'implicit_gravity'")
@@ -399,11 +403,18 @@ def validate_config(c, config_path=None):
             warnings.append(
                 "'LeakyLenses_darcy' is only used by the darcy scheme; it has no effect "
                 "with liquid = {!r}".format(c.get('liquid', 'bucket')))
-        elif c.get('ThickImp_darcy', 0) > 0:
-            warnings.append(
-                "'ThickImp_darcy' is {!r}, but 'LeakyLenses_darcy' is true: the scheme ignores it and uses 0 "
-                "(every node denser than 'RhoImp_darcy' is a lens, and the pass factor handles the thin ones)"
-                .format(c['ThickImp_darcy']))
+        else:
+            thick_imp = c.get('ThickImp_darcy', 0)
+            if (c.get('MELT', False) and c.get('liquid') == 'darcy' and isinstance(thick_imp, (int, float))
+                    and not isinstance(thick_imp, bool) and thick_imp > 0):
+                warnings.append(
+                    "'ThickImp_darcy' is {!r}, but 'LeakyLenses_darcy' is true: the scheme ignores it and uses 0 "
+                    "(every node denser than 'RhoImp_darcy' is a lens, and the pass factor handles the thin ones)"
+                    .format(thick_imp))
+    else:
+        for key in ('LensDecayLength_darcy', 'lens_path_density_darcy'):
+            if key in c:
+                warnings.append("'{}' has no effect when 'LeakyLenses_darcy' is not true".format(key))
 
     if c.get('IceMeltFactor', 1.0) != 1.0:
         if not c.get('MELT', False):

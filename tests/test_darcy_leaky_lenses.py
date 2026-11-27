@@ -22,7 +22,7 @@ LIMITED = {'r2': 1e-10}   # a grain radius of 0.01 mm: K is far below the input,
 
 
 def lens_column(dz=0.01, lens=0.04, lens_top=0.2, depth=1.2, flux=2e-7, days=2, dt=DAY, r2=2.5e-9,
-                lens_rho=917., **config):
+                lens_rho=917., firn_rho=400., **config):
     '''
     Rain on firn of 400 kg/m3 at 0 degrees C, with a lens of density lens_rho from depth lens_top
     and a thickness lens. The bottom node is ice. Returns the column and a mask of the nodes below
@@ -30,7 +30,7 @@ def lens_column(dz=0.01, lens=0.04, lens_top=0.2, depth=1.2, flux=2e-7, days=2, 
     '''
     n = int(round(depth / dz))
     top = np.arange(n) * dz
-    rho = np.full(n, 400.)
+    rho = np.full(n, firn_rho)
     rho[-1] = 917.
     rho[(top >= lens_top - 1e-9) & (top < lens_top + lens - 1e-9)] = lens_rho
     config = {'RhoImp_darcy': 830, 'ThickImp_darcy': 0., 'slope_proxy_darcy': SLOPE,
@@ -142,36 +142,130 @@ def test_a_small_pass_factor_limits_the_water_that_passes():
 
 ### Test 2: the split of node a between the way down and the lateral runoff ###
 
-@pytest.mark.scheme
-@pytest.mark.parametrize('dtsub', [1800., 300.])
-def test_down_to_lateral_ratio_is_h_over_slope(dtsub):
-    column, below, lateral = run(lat_runoff_darcy=True, dtsub_implicit_darcy=dtsub, **LIMITED, **LEAK)
-    h = pass_factor(0.04)
-    assert column.LWC[below].sum() / lateral == pytest.approx(h / SLOPE, rel=0.02)
+def one_substep_with_wet_node(**config):
+    '''
+    One sub-step of 1800 s, no input, a wet node (80 % of saturation) just above the lens. Returns the
+    column, the mask below the lens, the lateral runoff of the call and the index of the wet node.
+    '''
+    column, below = lens_column(flux=0., days=1, dt=1800., **LIMITED, **config)
+    wet = 19
+    column.LWC[wet] = 0.8 * column.dz[wet] * (RHO_I - column.rho[wet]) / RHO_I
+    before = column.LWC.sum()
+    melt.darcyscheme(column, 0)
+    lateral = column.melt_diagnostics['runoff']
+    assert column.LWC.sum() + lateral == pytest.approx(before, rel=1e-9)
+    return column, below, lateral, wet
 
 
 @pytest.mark.scheme
-def test_node_a_has_the_rate_h_plus_slope_with_lateral_runoff_and_h_without():
+def test_down_to_lateral_ratio_is_h_over_one_minus_h_times_slope():
+    '''One sub-step. Node a has the downward rate h K and the lateral rate (1 - h) s K (K_path is below K).'''
+    column, below, lateral, _ = one_substep_with_wet_node(lat_runoff_darcy=True, **LEAK)
+    h = pass_factor(0.04)
+    assert column.LWC[below].sum() / lateral == pytest.approx(h / ((1. - h) * SLOPE), rel=1e-6)
+
+
+@pytest.mark.scheme
+def test_node_a_has_the_rate_h_plus_one_minus_h_slope_with_lateral_runoff():
     '''
-    One sub-step, no input, a wet node above the lens. The outflow of the node is one solve. With
-    lateral runoff the rate is (h + s) K, so the outflow equals that of a run with no lateral runoff
-    and the pass factor h + s. The outflow is the water below the lens plus the lateral runoff.
+    One sub-step. With lateral runoff the outflow of node a is one solve with the rate (h + (1 - h) s) K.
+    So it equals the outflow with no lateral runoff and the pass factor h + (1 - h) s (the cap does not act,
+    K_path is below K). The outflow is the water below the lens plus the lateral runoff.
     '''
     h = pass_factor(0.04)
-    decay_with_slope = 0.04 / -np.log(h + SLOPE)   # the decay length that gives the pass factor h + s
+    decay_with_slope = 0.04 / -np.log(h + (1. - h) * SLOPE)   # the decay length that gives the pass factor h + (1 - h) s
     outflow = {}
     for lat_runoff, decay_length in ((True, LEAK['LensDecayLength_darcy']), (False, decay_with_slope)):
-        column, below = lens_column(flux=0., days=1, dt=1800., lat_runoff_darcy=lat_runoff, **LIMITED, LeakyLenses_darcy=True,
-                                    LensDecayLength_darcy=decay_length)
-        above_lens = 19
-        column.LWC[above_lens] = 0.8 * column.dz[above_lens] * (RHO_I - column.rho[above_lens]) / RHO_I
-        before = column.LWC.sum()
-        melt.darcyscheme(column, 0)
-        lateral = column.melt_diagnostics['runoff']
+        column, below, lateral, _ = one_substep_with_wet_node(lat_runoff_darcy=lat_runoff, LeakyLenses_darcy=True,
+                                                               LensDecayLength_darcy=decay_length)
         outflow[lat_runoff] = column.LWC[below].sum() + lateral
-        assert column.LWC.sum() + lateral == pytest.approx(before, rel=1e-9)
         assert column.LWC[below].sum() > 0.
     assert outflow[True] == pytest.approx(outflow[False], rel=1e-6)
+
+
+### The cap and the path conductivity of node a ###
+
+def outflow_of_wet_node(**config):
+    '''The water that node a sends down across the lens in one sub-step, with no lateral runoff.'''
+    column, below, _, _ = one_substep_with_wet_node(lat_runoff_darcy=False, **config)
+    return column.LWC[below].sum()
+
+
+@pytest.mark.scheme
+def test_h_one_drains_node_a_at_its_own_conductivity_for_every_path_density():
+    '''The cap: the outflow of node a at h = 1 is that of a node with no lens, even with K_path above K.'''
+    column, _, _, wet = one_substep_with_wet_node(lat_runoff_darcy=False, lens_rho=400.)   # no lens
+    reference = column.LWC[wet]
+    for path_density in (200., 300., 450., 800.):
+        column, _, lateral, wet = one_substep_with_wet_node(lat_runoff_darcy=True, LeakyLenses_darcy=True,
+                                                            LensDecayLength_darcy=1e12, lens_path_density_darcy=path_density)
+        assert lateral == pytest.approx(0., abs=1e-15)
+        assert column.LWC[wet] == pytest.approx(reference, rel=1e-9)
+
+
+@pytest.mark.scheme
+def test_a_path_more_conductive_than_node_a_is_capped_at_node_a():
+    '''K_path above K (path density 300 against 400): the rate is min(h K_path, K), so at h = 0.5 it is K.'''
+    capped = outflow_of_wet_node(LeakyLenses_darcy=True, LensDecayLength_darcy=0.04 / np.log(2.), lens_path_density_darcy=300.)
+    full = outflow_of_wet_node(LeakyLenses_darcy=True, LensDecayLength_darcy=1e12, lens_path_density_darcy=300.)
+    assert capped == pytest.approx(full, rel=1e-9)
+    # a denser path conducts less: the same lens passes less
+    assert outflow_of_wet_node(LeakyLenses_darcy=True, LensDecayLength_darcy=0.04 / np.log(2.), lens_path_density_darcy=395.) < capped
+
+
+@pytest.mark.scheme
+def test_a_path_less_conductive_than_node_a_gives_h_times_k_of_node_a():
+    '''K_path below K (path density 450 or 800 against 400): the rate is h K, whatever the path density.'''
+    results = [outflow_of_wet_node(lens_path_density_darcy=density, **LEAK) for density in (450., 800.)]
+    assert results[0] == pytest.approx(results[1], rel=1e-12)
+    assert results[0] > 0.
+
+
+@pytest.mark.scheme
+def test_a_dense_node_a_passes_h_times_the_path_conductivity():
+    '''
+    Node a of 600 kg/m3 is less conductive than paths of 590 or 595 kg/m3. The rate is h K_path while
+    that is below K, so a more porous path passes more. A path as dense as node a, or denser, passes h K.
+    '''
+    config = dict(LeakyLenses_darcy=True, LensDecayLength_darcy=0.2, firn_rho=600.)
+    results = [outflow_of_wet_node(lens_path_density_darcy=density, **config) for density in (600., 595., 590.)]
+    assert results[0] < results[1] < results[2]
+    denser = outflow_of_wet_node(lens_path_density_darcy=900., **config)   # K_path below K: the rate is h K
+    assert results[0] == pytest.approx(denser, rel=1e-9)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('law, k0', [('Calonne', 5.56e-11), ('power_law', 5.56e-11), ('power_law', 2e-10)])
+def test_path_conductivity_follows_the_ksat_law_and_the_grain_size(law, k0):
+    from darcy_funcs import hydrconducsat_Calonne, hydrconducsat_power_law
+    grain = np.array([1e-4, 5e-4, 1e-3])
+    viscosity = 0.001792
+    path = melt._ksat_at_density(law, k0, viscosity, grain, 450.)
+    if law == 'Calonne':
+        assert np.allclose(path, hydrconducsat_Calonne(grain, 450., viscosity))
+        assert path[2] > path[0]   # follows the grain size
+    else:
+        assert np.allclose(path, hydrconducsat_power_law((RHO_I - 450.) / RHO_I, k0, viscosity))
+        assert np.allclose(path / hydrconducsat_power_law((RHO_I - 450.) / RHO_I, 5.56e-11, viscosity), k0 / 5.56e-11)
+
+
+@pytest.mark.scheme
+def test_a_saturated_stack_above_a_leaky_lens_has_the_lateral_rate_times_one_minus_h():
+    '''
+    A saturated stack above node a keeps the lateral pass, with the rate multiplied by (1 - h). At h = 1
+    the stack is as in a column with no lens (no lateral runoff). A shorter decay length takes more.
+    '''
+    def stack_water(**config):
+        column, below = lens_column(flux=0., days=1, dt=1800., lat_runoff_darcy=True, r2=1e-13, **config)   # K so small that the sweep leaves the stack saturated
+        for j in range(15, 20):
+            column.LWC[j] = column.dz[j] * (RHO_I - column.rho[j]) / RHO_I * 0.88   # about 0.98 of saturation
+        melt.darcyscheme(column, 0)
+        return column.LWC[15:19].sum()
+    reference = stack_water(lens_rho=400.)   # no lens
+    h_one = stack_water(LeakyLenses_darcy=True, LensDecayLength_darcy=1e12)
+    assert h_one == pytest.approx(reference, rel=1e-9)
+    losses = [reference - stack_water(LeakyLenses_darcy=True, LensDecayLength_darcy=length) for length in (0.2, 0.05, 0.01)]
+    assert 0. < losses[0] < losses[1] < losses[2]
 
 
 ### Test 3: the grid does not matter ###
@@ -179,12 +273,27 @@ def test_node_a_has_the_rate_h_plus_slope_with_lateral_runoff_and_h_without():
 @pytest.mark.scheme
 @pytest.mark.parametrize('lat_runoff', [False, True])
 def test_a_lens_in_one_node_and_in_five_nodes_passes_the_same_water(lat_runoff):
+    '''The firn nodes are the same (10 mm). Only the lens is split: one node of 20 mm, or five of 4 mm.'''
     results = []
-    for dz in (0.02, 0.004):
-        column, below, runoff = run(days=6, dz=dz, lens=0.02, lat_runoff_darcy=lat_runoff, **LIMITED, **LEAK)
+    for lens_dz in ([0.02], [0.004] * 5):
+        dz = np.r_[np.full(20, 0.01), lens_dz, np.full(100 - 20 - 2 + 1, 0.01)][:]
+        n = len(dz)
+        rho = np.full(n, 400.)
+        rho[20:20 + len(lens_dz)] = 917.
+        rho[-1] = 917.
+        below = np.arange(n) >= 20 + len(lens_dz)
+        column = SyntheticColumn(n=n, rho_profile=rho, T_profile=273.15, dz=dz, r2=LIMITED['r2'], rain=2e-7 * DAY / 0.917,
+                                 dt=DAY, steps=2, config={'RhoImp_darcy': 830, 'ThickImp_darcy': 0., 'slope_proxy_darcy': SLOPE,
+                                                          'dtsub_implicit_darcy': 1800., 'flow_step_darcy': 'implicit_gravity',
+                                                          'lat_runoff_darcy': lat_runoff, **LEAK})
+        runoff = 0.
+        for day in range(2):
+            melt.darcyscheme(column, day)
+            runoff += column.melt_diagnostics['runoff']
         results.append((column.LWC[below].sum(), runoff))
-    assert results[0][0] == pytest.approx(results[1][0], rel=0.01)
-    assert results[0][1] == pytest.approx(results[1][1], rel=0.01, abs=1e-9)
+    assert results[0][0] > 0.
+    assert results[0][0] == pytest.approx(results[1][0], rel=1e-12)
+    assert results[0][1] == pytest.approx(results[1][1], rel=1e-12, abs=1e-15)
 
 
 ### Test 4: the lid ###
@@ -216,6 +325,7 @@ def test_a_sealed_lid_runs_all_the_input_off():
 @pytest.mark.scheme
 @pytest.mark.parametrize('lat_runoff', [False, True])
 def test_leak_off_is_the_same_as_no_key(lat_runoff):
+    '''The default is off, and the decay length has no effect with the key off (key absent, false, false with a length).'''
     results = []
     for extra in ({}, {'LeakyLenses_darcy': False}, {'LeakyLenses_darcy': False, 'LensDecayLength_darcy': 0.01}):
         column, _, runoff = run(lat_runoff_darcy=lat_runoff, ThickImp_darcy=0.03, **extra)
@@ -237,15 +347,16 @@ def test_a_very_short_decay_length_is_a_closed_lens_with_runoff():
 
 
 @pytest.mark.scheme
-def test_a_long_decay_length_passes_the_water_at_the_rate_of_node_a():
-    '''h is 1, so with no lateral runoff the lens is a node with no storage. The water above it is the least.'''
+def test_a_long_decay_length_has_no_lateral_runoff_and_node_a_drains_at_its_own_rate():
+    '''h = 1: no lateral exit at the lens, and the water above it is the least.'''
     stored_above = []
     for decay_length in (0.05, 1e3):
         column, below, _ = run(lat_runoff_darcy=False, LeakyLenses_darcy=True, LensDecayLength_darcy=decay_length)
         stored_above.append(column.LWC[~below].sum())
     assert stored_above[1] < stored_above[0]
-    column, below, runoff = run(lat_runoff_darcy=True, LeakyLenses_darcy=True, LensDecayLength_darcy=1e3)
-    assert column.LWC[below].sum() / runoff == pytest.approx(1. / SLOPE, rel=0.02)
+    column, below, runoff = run(lat_runoff_darcy=True, LeakyLenses_darcy=True, LensDecayLength_darcy=1e12)
+    assert runoff == pytest.approx(0., abs=1e-15)
+    assert column.LWC[below].sum() > 0.
 
 
 ### Test 7: the budget ###
@@ -253,9 +364,10 @@ def test_a_long_decay_length_passes_the_water_at_the_rate_of_node_a():
 @pytest.mark.scheme
 @pytest.mark.parametrize('lat_runoff', [False, True])
 @pytest.mark.parametrize('lens_top', [0., 0.2])
-def test_the_budget_closes_with_the_leak_on(lat_runoff, lens_top):
+@pytest.mark.parametrize('capillary', ['none', 'power_law'])
+def test_the_budget_closes_with_the_leak_on(lat_runoff, lens_top, capillary):
     column, _ = lens_column(dz=0.01, lens=0.04, lens_top=lens_top, flux=2e-7, days=4, lat_runoff_darcy=lat_runoff,
-                            melt_strict=True, **LEAK)
+                            melt_strict=True, capillary_implicit_darcy=capillary, **LEAK)
     for day in range(4):
         melt.darcyscheme(column, day)
         diagnostics = column.melt_diagnostics
@@ -340,18 +452,45 @@ def test_validator_stops_the_run(config, message):
 def test_validator_accepts_the_supported_combinations():
     for extra in ({'lat_runoff_darcy': False, 'runoff_method_darcy': 'ZuoOerlemans'},
                   {'lat_runoff_darcy': True, 'runoff_method_darcy': 'Darcy'}):
-        with pytest.raises(ConfigValidationError) as error:
-            validate_config({**LEAK_CONFIG, **extra})
-        assert 'Leaky' not in str(error.value) and 'LensDecay' not in str(error.value)
+        c = example_config()
+        c.update(LEAK_CONFIG, **extra)
+        validate_config(c)   # no error
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize('thick_imp, warns', [(0.5, True), (0., False)])
-def test_validator_warns_for_thickimp_with_the_leak_on(capsys, thick_imp, warns):
+@pytest.mark.parametrize('value', [0, -450., 917, 1000., 'dense', True])
+def test_validator_stops_a_bad_path_density(value):
+    with pytest.raises(ConfigValidationError, match='lens_path_density_darcy'):
+        validate_config({**LEAK_CONFIG, 'lens_path_density_darcy': value})
+
+
+@pytest.mark.unit
+def test_validator_accepts_a_path_density(capsys):
     c = example_config()
-    c.update(MELT=True, liquid='darcy', flow_step_darcy='implicit_gravity', LeakyLenses_darcy=True,
-             ThickImp_darcy=thick_imp)
+    c.update(LEAK_CONFIG, lens_path_density_darcy=300, lat_runoff_darcy=True)
     validate_config(c)
+    assert 'has no effect' not in capsys.readouterr().out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('key, value', [('lens_path_density_darcy', 450.), ('LensDecayLength_darcy', 0.1)])
+def test_validator_warns_for_a_leak_key_with_the_leak_off(capsys, key, value):
+    c = example_config()
+    c.update(MELT=True, liquid='darcy', **{key: value})
+    validate_config(c)
+    assert "'{}' has no effect".format(key) in capsys.readouterr().out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('thick_imp, melt_on, warns', [(0.5, True, True), (0., True, False), (0.5, False, False), ('x', True, False)])
+def test_validator_warns_for_thickimp_with_the_leak_on(capsys, thick_imp, melt_on, warns):
+    c = example_config()
+    c.update(MELT=melt_on, liquid='darcy', flow_step_darcy='implicit_gravity', LeakyLenses_darcy=True,
+             ThickImp_darcy=thick_imp)
+    try:
+        validate_config(c)
+    except ConfigValidationError:
+        pass   # a value of the wrong type may stop the run, but not with a TypeError
     assert ("'ThickImp_darcy' is" in capsys.readouterr().out) is warns
 
 
@@ -360,6 +499,8 @@ def test_validator_warns_for_thickimp_with_the_leak_on(capsys, thick_imp, warns)
     ({'flow_step_darcy': 'explicit'}, 'implicit_gravity'),
     ({'lat_runoff_darcy': True, 'runoff_method_darcy': 'ZuoOerlemans'}, 'Darcy'),
     ({'LensDecayLength_darcy': 0.}, 'LensDecayLength_darcy'),
+    ({'lens_path_density_darcy': 917.}, 'lens_path_density_darcy'),
+    ({'lens_path_density_darcy': 0.}, 'lens_path_density_darcy'),
 ])
 def test_the_scheme_stops_for_an_unsupported_setting(config, message):
     column, _ = lens_column(**{**LEAK, **config})
