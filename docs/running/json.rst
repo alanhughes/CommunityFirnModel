@@ -935,12 +935,16 @@ RAIN
   :type: ``boolean``
   :default: ``false``
 
+.. _json-coleoulesaffre:
+
 ColeouLesaffre
 --------------
   How to set the irreducible water content (the fraction of pore space that retains water against gravity). If True, uses the Coléou and Lesaffre (1998) parameterization; if False, uses the constant value **IrrVal**.
 
   :type: ``boolean``
   :default: ``true``
+
+.. _json-irrval:
 
 IrrVal
 ------
@@ -1107,6 +1111,8 @@ dtsub_darcy
   :default: ``60``
   :units: :math:`\textrm{s}`
 
+.. _json-rhoimp-darcy:
+
 RhoImp_darcy
 ------------
   Density at or above which a layer is treated as an impermeable ice lens, for the Darcy scheme. Analogous to **RhoImp**, but set independently -- the Darcy scheme does not read **RhoImp**.
@@ -1114,6 +1120,8 @@ RhoImp_darcy
   :type: ``float``
   :default: ``873``
   :units: :math:`\textrm{kg m}^{-3}`
+
+.. _json-thickimp-darcy:
 
 ThickImp_darcy
 --------------
@@ -1161,6 +1169,65 @@ runoff_method_darcy
   :type: ``string``
   :default: ``Darcy``
   :options: ``ZuoOerlemans``, ``Darcy``
+
+.. _json-ksat-darcy:
+
+Ksat_darcy
+----------
+  Law for the saturated hydraulic conductivity of the Darcy scheme. ``Calonne``: :math:`3 r^2 \exp(-0.013 \rho) \rho_w g / \mu`, with the grain radius :math:`r` (Calonne et al., 2012). ``power_law``: :math:`k_0 \phi^3 \rho_w g / \mu`, with the porosity :math:`\phi` and the permeability **Ksat_k0_darcy** (Meyer and Hewitt, 2017). The power law has no grain size. Both laws use the density that **rholim_dcy** caps. At the default cap, ``power_law`` gives about :math:`10^{-10}` m s\ :sup:`-1` and ``Calonne`` about :math:`3 \times 10^{-5}` m s\ :sup:`-1` (grain radius 0.5 mm), so an ice lens is almost closed with ``power_law``. Any other value stops the run.
+
+  :type: ``string``
+  :default: ``Calonne``
+  :options: ``Calonne``, ``power_law``
+
+Ksat_k0_darcy
+-------------
+  Permeability at unit porosity, :math:`k_0` of the ``power_law`` option of **Ksat_darcy**. The default is the value of Shadab et al. (2025). Meyer and Hewitt (2017) give 5.6e-11. The ``Calonne`` option does not read this key.
+
+  :type: ``float``
+  :default: ``5.56e-11``
+  :units: :math:`\textrm{m}^{2}`
+
+viscosity_darcy
+---------------
+  Dynamic viscosity of water, in both options of **Ksat_darcy**. The default is the value at 273.15 K. Meyer and Hewitt (2017) use 1e-3.
+
+  :type: ``float``
+  :default: ``0.001792``
+  :units: :math:`\textrm{Pa s}`
+
+.. _json-krel-darcy:
+
+krel_darcy
+----------
+  Law for the relative hydraulic conductivity, as a function of the effective saturation :math:`\theta_e`. ``vanGenuchten``: van Genuchten-Mualem (Hirashima et al., 2010, Eq. 10). ``power_law``: :math:`\theta_e^n`, with :math:`n` = **krel_exponent_darcy**. The pressure head stays van Genuchten in both cases. Any other value stops the run.
+
+  :type: ``string``
+  :default: ``vanGenuchten``
+  :options: ``vanGenuchten``, ``power_law``
+
+krel_exponent_darcy
+-------------------
+  The exponent :math:`n` of the ``power_law`` option of **krel_darcy**. The default is the value of Meyer and Hewitt (2017). The ``vanGenuchten`` option does not read this key.
+
+  :type: ``float``
+  :default: ``2``
+
+flow_step_darcy
+---------------
+  The flow step of the Darcy scheme. ``explicit`` is the limiting-flux scheme with adaptive sub-steps (see :doc:`../extras/darcy_scheme`). ``implicit_gravity`` is a backward Euler gravity flow with a fixed sub-step (**dtsub_implicit_darcy**). The implicit step does not read **dtsub_darcy**, **dtmin_darcy** or **dtmax_darcy**. Any other value stops the run.
+
+  :type: ``string``
+  :default: ``explicit``
+  :options: ``explicit``, ``implicit_gravity``
+
+dtsub_implicit_darcy
+--------------------
+  The fixed sub-step of the implicit gravity flow. It applies only with **flow_step_darcy** ``implicit_gravity``, and it is never longer than the model time step. The last sub-step of a model step can be shorter, so that the sub-steps end at the end of the step. Use 3600 s or less (see :ref:`darcy-implicit-step`). A value of 0 or less stops the run.
+
+  :type: ``float``
+  :default: ``1800``
+  :units: :math:`\textrm{s}`
 
 Sublimation
 ~~~~~~~~~~~

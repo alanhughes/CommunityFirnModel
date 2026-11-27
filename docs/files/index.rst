@@ -12,6 +12,7 @@ Here is a list.
     config_validation.rst
     constants.rst
     darcy_funcs.rst
+    darcy_implicit.rst
     diffusion.rst
     example.rst
     fcts_snowpackflow.rst
