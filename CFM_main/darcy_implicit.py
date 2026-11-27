@@ -11,6 +11,8 @@ give wrong runoff and refreezing when melt reaches an ice lens (see the docstrin
 '''
 
 import math
+from collections import namedtuple
+
 import numpy as np
 from scipy.linalg import solve_banded
 from scipy.optimize import brentq
@@ -72,12 +74,25 @@ def water_after_outflow(water, irreducible, saturated, rate, krel_law, krel_para
 
 
 def implicit_gravity_sweep(lwc, capacity, irreducible, saturated, rate, krel_law, krel_parameter,
-                           surface_input, blocked, held):
+                           surface_input, blocked, held, passes=None, lateral_fraction=None,
+                           lateral_runoff=None):
     '''
     One sub-step of gravity flow, implicit in time, with upwind conductivity. The sweep goes from
     the top node down. The outflow of each node is the conductivity at its water content at the
     end of the sub-step. Then a second pass, from the bottom up, moves water above the capacity
     of a node to the node above it.
+
+    Leaky lenses (the three last arguments). A node of `passes` is a lens node of a leaky run. It
+    has no outflow and stores no water: the water that arrives from above crosses it and enters the
+    next node. The last permeable node above a leaky run is not in `blocked`. The caller sets its
+    `rate` to the sum of its two exits: down min(h max(K_path, K), K) times krel, and lateral
+    (1 - h) s K times krel, with h the pass factor of the run, K the saturated conductivity of the
+    node, K_path the conductivity of the paths through the lens and s the slope. The node has one
+    implicit solve for the two exits. The share `lateral_fraction`
+    of its outflow leaves the column as lateral runoff, and the rest goes down, across the lens, to
+    the next permeable node. A lens node cannot hold water, so water that the permeable nodes
+    below cannot take goes up through the lens, as in a run with no leak. With `passes` and
+    `lateral_fraction` both None, the sweep is the sweep of a column of sealed lenses.
 
     Parameters
     ----------
@@ -99,6 +114,13 @@ def implicit_gravity_sweep(lwc, capacity, irreducible, saturated, rate, krel_law
         True for a node with no outflow.
     held : ndarray
         Water that the cold content of each node freezes in this sub-step [m]. It does not flow.
+    passes : ndarray of bool, optional
+        True for the nodes of a leaky lens run. They must also be in `blocked`.
+    lateral_fraction : ndarray, optional
+        For each node, the share of its outflow that leaves as lateral runoff (zero for a node that
+        has no lateral exit). It needs `lateral_runoff`.
+    lateral_runoff : ndarray, optional
+        Output, one value for each node. The sweep adds the lateral runoff of each node to it [m].
 
     Returns
     -------
@@ -123,6 +145,9 @@ def implicit_gravity_sweep(lwc, capacity, irreducible, saturated, rate, krel_law
             if k == len(mobile_nodes):
                 break
             j = mobile_nodes[k]
+        if passes is not None and passes[j]:
+            j += 1   # a lens node of a leaky run: the inflow crosses it and the node keeps its water
+            continue
         water = lwc[j] + inflow
         if blocked[j]:
             out = 0.
@@ -134,6 +159,10 @@ def implicit_gravity_sweep(lwc, capacity, irreducible, saturated, rate, krel_law
             solves += solved
             out = water - frozen - left
         lwc_new[j] = water - out
+        if lateral_fraction is not None and lateral_fraction[j] > 0.:
+            to_lateral = out * lateral_fraction[j]   # the share of the joint solve that leaves sideways
+            lateral_runoff[j] += to_lateral
+            out -= to_lateral
         inflow = out
         j += 1
 
@@ -412,3 +441,67 @@ def nodes_with_lateral_runoff(imptop, saturation, ncv):
             if j >= 0:
                 nodes.append(j)
     return np.unique(np.array(nodes, dtype=int))
+
+
+LensLeak = namedtuple('LensLeak', ['pass_factor', 'node_above', 'in_leaky_run', 'lid_pass_factor'])
+
+
+def leaky_lens_state(lens, thickness, inverse_decay_length):
+    '''
+    Pass factor of each run of lens nodes, for the leaky lenses of the implicit step. A run is a
+    set of contiguous lens nodes. Its pass factor is
+
+        h = exp(-sum of r over the run),   r = thickness * inverse_decay_length on a lens node
+
+    so h depends on the ice thickness of the run and not on the number of its nodes. The run sum is a
+    cumulative sum that restarts at the first node of each run, so there is no loop over the runs. A
+    run that reaches the bottom node never leaks: it is not in the result. Call the function in
+    each sub-step, with the lens nodes of that sub-step.
+
+    Parameters
+    ----------
+    lens : ndarray of bool
+        True for a node of an ice lens.
+    thickness : ndarray
+        Node thickness [m].
+    inverse_decay_length : ndarray
+        1 / L of each node [m-1]. The sum of r over a run uses the value of each lens node, so a
+        later model can give each node its own value.
+
+    Returns
+    -------
+    A LensLeak with these fields:
+
+    pass_factor : ndarray
+        h of the run below a node, at the last permeable node above the run (node a). It is 1
+        elsewhere.
+    node_above : ndarray of bool
+        True at node a of each leaky run. A run at node 0 has no such node.
+    in_leaky_run : ndarray of bool
+        True for the lens nodes of the leaky runs.
+    lid_pass_factor : float or None
+        h of the run at node 0 (the lid), or None if there is no leaky run at node 0.
+    '''
+    ncv = len(lens)
+    leak = np.zeros(ncv, dtype=bool)
+    pass_factor = np.ones(ncv)
+    lid_pass_factor = None
+    if not np.any(lens):
+        return LensLeak(pass_factor, leak, leak.copy(), lid_pass_factor)
+    inverse_decay_length = np.broadcast_to(inverse_decay_length, (ncv,))
+    decay_per_node = np.where(lens, thickness * inverse_decay_length, 0.)
+    total = np.cumsum(decay_per_node)
+    run_sum = total - np.maximum.accumulate(np.where(lens, 0., total))   # restarts after each permeable node
+    is_start = lens & ~np.concatenate(([False], lens[:-1]))
+    starts = np.flatnonzero(is_start)
+    ends = np.flatnonzero(lens & ~np.concatenate((lens[1:], [False])))
+    leaky = ends < ncv - 1                                  # a run that reaches the bottom node never leaks
+    h_run = np.exp(-run_sum[ends])
+    above = leaky & (starts > 0)
+    pass_factor[starts[above] - 1] = h_run[above]
+    leak[starts[above] - 1] = True
+    run_of_node = np.maximum(np.cumsum(is_start) - 1, 0)   # index of the run of each lens node
+    in_leaky_run = lens & leaky[run_of_node]
+    if starts[0] == 0 and leaky[0]:
+        lid_pass_factor = float(h_run[0])
+    return LensLeak(pass_factor, leak, in_leaky_run, lid_pass_factor)
