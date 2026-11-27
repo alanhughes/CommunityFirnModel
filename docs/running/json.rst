@@ -651,6 +651,8 @@ output_bits
   :type: ``string``
   :default:  ``float32``
 
+.. _json-spinupdate:
+
 spinUpdate
 ----------
   If True, the model saves its state (a snapshot) in the spin file every 100 years of model time and at **spinUpdateDate**. A run can then be restarted from a snapshot (set **NewSpin** to False and **spinUpdate** to True, and put the time of the snapshot in **spinUpdateDate**), either to recover a run that stopped, or to extend a run with more forcing without repeating the spin-up. See :ref:`the spin-up page <spinupdate-section>`.
@@ -1396,6 +1398,13 @@ Outputs and run metadata
 truncate_outputs
 ----------------
   If True, reduces output file size by writing only every 5th depth node for the large fields (density, temperature, LWC, age). If False, every node is written.
+
+  :type: ``boolean``
+  :default: ``false``
+
+step_timing
+-----------
+  If True, the model records the wall time and the CPU time of each time step of the transient run. It writes the file ``step_timing.csv`` in **resultsFolder** (see :doc:`outputs`) and prints one line for each model year. The timing code only reads the model state, so the results are the same with the key on and off. With the key off, the model does not time the steps.
 
   :type: ``boolean``
   :default: ``false``

@@ -1,11 +1,12 @@
 CFM outputs
 ===========
 
-A CFM run writes three kinds of files into the folder **resultsFolder**:
+A CFM run writes these files into the folder **resultsFolder**:
 
 * the **results file** (**resultsFileName**, ``CFMresults.hdf5`` in the examples), with the model output described on this page;
 * the **spin file** (**spinFileName**, ``CFMspin.hdf5``): the initial profile and the snapshots that the model restarts from (see :doc:`spinup`);
 * the **forcing file** (**forcingFileName**, ``CFMforcing.hdf5``), written when the forcing is given as a dataframe or ``climateTS`` dictionary: a record of the forcing that the model used, so that a run can be repeated.
+* the **step timing file** (``step_timing.csv``), written only when **step_timing** is true: the time of each model step (see `The step timing file`_).
 
 The configuration file is also copied into the folder by ``main.py``. All of the files are in the HDF5 format and are read with ``h5py`` (below), or with any other HDF5 reader.
 
@@ -126,6 +127,53 @@ The forcing file
     Only if the ``strain_rates`` argument was given to the model.
 
 The reference-climate-interval repeats of the spin-up (see :doc:`spinup`) are about 85% of the series in a typical run, and they are copies of the record. They are not in the file. Instead, each group has the record, and the datasets ``sds``, ``sde`` and ``num_reps``: the start of the reference climate interval, the start of its last year, and the number of repeats that the model used. ``read_forcing`` puts the repeats back, and gives the series that the model ran. The attribute ``rci_trimmed`` of the group is true when the repeats were left out. The writer checks that the series can be made again exactly from the record before it leaves the repeats out. If it cannot (for example, when the first date of the reference climate interval is not the first date of the record), the whole series is written and ``rci_trimmed`` is false. A group can also have the group ``patch``: elements of a variable that the repeats do not give (the first time step of the mass fluxes without the surface energy balance, because the first time step has the mean step length), with their ``index`` and ``value``. The file is not written when the forcing is read from csv files.
+
+The step timing file
+--------------------
+
+With **step_timing** true, the transient run writes ``step_timing.csv`` into **resultsFolder**. It is a plain csv file with one row for each time step. The rows of a model year are written at the end of that year, and the file is flushed, so a run that stops keeps the rows up to the last full year. A new run with the key on replaces an old ``step_timing.csv``. The spin-up does not remove the file.
+
+The time step has five parts: ``pre`` (merging, densification, strain, surface energy balance), ``melt`` (the melt scheme), ``mid`` (firn air, isotopes, grain growth, accumulation, sublimation), ``heat`` (heat diffusion or the refreezing solver) and ``post`` (output storage, regridding, the update of the spin file, see :ref:`spinUpdate <json-spinupdate>`). The whole step is the sum of the parts. The times are in seconds. The time that the model needs to write the csv rows is not in any part.
+
+The columns:
+
+``step``, ``modeltime``, ``scheme``
+    The index of the step, the model time (decimal year), and the melt scheme of the step: ``darcy``, ``bucket``, ``dry`` (**MELT** is true, but no melt scheme ran in the step) or ``nomelt`` (**MELT** is false). With **liquid** ``darcy`` and a model time before **bucket_until_year**, the scheme is ``bucket``. The schemes ``resingledomain`` and ``prefsnowpack`` give ``dry``.
+
+``wall_s``, ``cpu_s``
+    The wall time and the CPU time of the whole step [s].
+
+``wall_pre_s``, ``wall_melt_s``, ``wall_mid_s``, ``wall_heat_s``, ``wall_post_s`` and the same five with ``cpu_``
+    The wall time and the CPU time of each part [s].
+
+``nodes``, ``wet_nodes_in``, ``wet_nodes_out``
+    The number of nodes, the number of nodes with liquid water when the melt part starts, and the number of nodes with liquid water at the end of the step.
+
+``melt_mwe``, ``rain_mwe``
+    The melt and the rain of the step when the melt part starts [m w.e.]. The fields are empty when **MELT** is false.
+
+``substeps``, ``root_solves``, ``water_in_mwe``, ``lwc_end_mwe``, ``refrozen_mwe``, ``runoff_mwe``, ``budget_residual``, ``n_wet_cold_layers``, ``idle_substeps``
+    Values that the melt scheme reports. The field is empty if the scheme does not give the value. For ``bucket``, ``budget_residual`` and ``n_wet_cold_layers`` come from its checks after the second refreezing step (``budget_2`` and ``cold_2``, see :doc:`../extras/melt_checks`).
+
+    * ``substeps``: the number of sub-steps of the call. Only for ``darcy``.
+    * ``root_solves``: the number of outflow solves of the gravity sweep of the implicit gravity step (at most one for each node and sub-step, see :ref:`darcy-implicit-step`). Only for the implicit gravity step (**flow_step_darcy**).
+    * ``water_in_mwe``: the water that enters the call: melt, rain and the liquid water in the column at the start [m w.e.].
+    * ``lwc_end_mwe``: the liquid water in the column at the end of the call [m w.e.].
+    * ``refrozen_mwe``: the water that refreezes in the call [m w.e.].
+    * ``runoff_mwe``: the water that runs off in the call [m w.e.].
+    * ``budget_residual``: the residual of the water budget of the call [m w.e.]. It is close to zero when the budget closes.
+    * ``n_wet_cold_layers``: the number of layers below 0 °C that hold liquid water at the end of the call. It is zero when the cold-layer check passes.
+    * ``idle_substeps``: the number of sub-steps with no liquid input and no node above its irreducible water (see :ref:`IrrVal <json-irrval>`). Only for the implicit gravity step.
+
+``refrozen_conduction_mwe``, ``surface_heat_Jm2``, ``surface_lid_substeps``, ``surface_lid_runoff_mwe``
+    Four values of the ``darcy`` steps. The fields are empty for ``bucket``, ``dry`` and ``nomelt`` steps.
+
+    * ``refrozen_conduction_mwe``: the water that heat conduction refreezes inside the sub-steps (only when conduction runs in each sub-step) [m w.e.].
+    * ``surface_heat_Jm2``: the heat that flows into the column through the top face of node 0 in the step, positive into the column [J m-2]. It is zero unless conduction runs in each sub-step.
+    * ``surface_lid_substeps``: the number of sub-steps with an impermeable ice lens at node 0.
+    * ``surface_lid_runoff_mwe``: the part of the liquid input of those sub-steps that runs off [m w.e.].
+
+The model also prints one line for each model year, with the wall time, the CPU time, the number of steps and the melt of the year. The line has the note ``(part year)`` when the year has fewer steps than a full year, for example the first year of a run. The ``FirnDensityNoSpin`` object has the attribute ``step_timing_stages``, a dictionary with the wall time and the CPU time at the start and at the end of the time loop (``loop_start``, ``loop_end``), after the output file is written (``write_end``), and at the first step at or after **bucket_until_year** (``switch``).
 
 The spin file
 -------------

@@ -195,6 +195,7 @@ DirectRunoff = 0.0                     # fraction of blocked water that runs off
 RunoffZuoOerlemans = false             # lateral runoff of ponded water after Zuo and Oerlemans (1996) (Ponding)
 Slope = 0.1                            # surface slope for that parameterization (RunoffZuoOerlemans)
 bucket_until_year = 1980               # darcy, prefsnowpack and resingledomain run bucket before this model year
+step_timing = false                    # write the time of each model step to step_timing.csv in resultsFolder
 melt_strict = false                    # stop the run if the water-budget check fails (true; false: print a message)
 debug_bucket = false                   # print diagnostics from the bucket scheme at each step
 

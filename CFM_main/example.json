@@ -115,6 +115,7 @@
 "RunoffZuoOerlemans": false,
 "Slope": 0.1,
 "bucket_until_year": 1980,
+"step_timing": false,
 "IceMeltFactor": 1.0,
 "IceMeltRho": 800.0,
 "melt_strict": false,

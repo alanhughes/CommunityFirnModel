@@ -36,6 +36,7 @@ Here is a list.
     SEB_turbulent.rst
     siteClimate_from_RCM.rst
     solver.rst
+    step_timing.rst
     strain.rst
     sublim.rst
     vapor.rst
