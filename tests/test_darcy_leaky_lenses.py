@@ -147,7 +147,7 @@ def one_substep_with_wet_node(**config):
     One sub-step of 1800 s, no input, a wet node (80 % of saturation) just above the lens. Returns the
     column, the mask below the lens, the lateral runoff of the call and the index of the wet node.
     '''
-    column, below = lens_column(flux=0., days=1, dt=1800., **LIMITED, **config)
+    column, below = lens_column(flux=0., days=1, dt=1800., **{**LIMITED, **config})
     wet = 19
     column.LWC[wet] = 0.8 * column.dz[wet] * (RHO_I - column.rho[wet]) / RHO_I
     before = column.LWC.sum()
@@ -249,23 +249,90 @@ def test_path_conductivity_follows_the_ksat_law_and_the_grain_size(law, k0):
         assert np.allclose(path / hydrconducsat_power_law((RHO_I - 450.) / RHO_I, 5.56e-11, viscosity), k0 / 5.56e-11)
 
 
+@pytest.mark.unit
+def test_path_conductivity_is_capped_at_the_density_limit_of_the_firn():
+    grain = np.array([5e-4, 1e-3])
+    for law in ('Calonne', 'power_law'):
+        capped = melt._ksat_at_density(law, 5.56e-9, 0.001792, grain, 915., rholim_dcy=910.)
+        assert np.allclose(capped, melt._ksat_at_density(law, 5.56e-9, 0.001792, grain, 910.))
+        assert np.all(capped > melt._ksat_at_density(law, 5.56e-9, 0.001792, grain, 915.))
+        # below the limit, or with no limit, the density is used as it is
+        assert np.allclose(melt._ksat_at_density(law, 5.56e-9, 0.001792, grain, 450., rholim_dcy=910.),
+                           melt._ksat_at_density(law, 5.56e-9, 0.001792, grain, 450.))
+
+
+@pytest.mark.scheme
+def test_path_conductivity_uses_the_grain_size_of_node_a_only():
+    '''
+    Calonne law, K_path above K of node a, so that K_path sets the rate. The grain size of the other nodes
+    changes: the outflow of node a does not. The grain size of node a changes: the outflow changes.
+    '''
+    def outflow(grain_a, grain_other):
+        r2 = np.full(120, grain_other)
+        r2[19] = grain_a
+        return outflow_of_wet_node(r2=r2, LeakyLenses_darcy=True, LensDecayLength_darcy=0.04 / np.log(1.25),
+                                   lens_path_density_darcy=395., Ksat_darcy='Calonne')
+    base = outflow(1e-9, 1e-10)
+    assert outflow(1e-9, 4e-9) == pytest.approx(base, rel=1e-9)
+    assert abs(outflow(2e-9, 1e-10) - base) > 1e-3 * base
+
+
+def stack_waters(lens_nodes, stack_nodes, bottom_ice=True, **config):
+    '''
+    Column of 120 nodes of 10 mm with lenses at the node ranges lens_nodes, and a saturated stack (about
+    0.98 of saturation) at each node range stack_nodes. No input, grain size so small that the sweep leaves
+    the stacks saturated. Returns the water of each stack in the nodes above its node a, after one day.
+    '''
+    n = 120
+    rho = np.full(n, 400.)
+    rho[-1] = 917.
+    for first, last in lens_nodes:
+        rho[first:last] = 917.
+    config = {'RhoImp_darcy': 830, 'ThickImp_darcy': 0., 'slope_proxy_darcy': SLOPE, 'lat_runoff_darcy': True,
+              'dtsub_implicit_darcy': 1800., 'flow_step_darcy': 'implicit_gravity', **config}
+    column = SyntheticColumn(n=n, rho_profile=rho, T_profile=273.15, dz=0.01, r2=1e-13, rain=0., dt=1800., steps=1, config=config)
+    for first, last in stack_nodes:
+        column.LWC[first:last] = column.dz[first:last] * (RHO_I - column.rho[first:last]) / RHO_I * 0.88
+    melt.darcyscheme(column, 0)
+    return [column.LWC[first:last - 1].sum() for first, last in stack_nodes]
+
+
 @pytest.mark.scheme
 def test_a_saturated_stack_above_a_leaky_lens_has_the_lateral_rate_times_one_minus_h():
     '''
-    A saturated stack above node a keeps the lateral pass, with the rate multiplied by (1 - h). At h = 1
-    the stack is as in a column with no lens (no lateral runoff). A shorter decay length takes more.
+    A saturated stack above node a keeps the lateral pass, with the rate multiplied by (1 - h). The loss of
+    the stack over its loss above a sealed lens is 1 - h, for three decay lengths. At h = 1 the stack is
+    as in a column with no lens.
     '''
-    def stack_water(**config):
-        column, below = lens_column(flux=0., days=1, dt=1800., lat_runoff_darcy=True, r2=1e-13, **config)   # K so small that the sweep leaves the stack saturated
-        for j in range(15, 20):
-            column.LWC[j] = column.dz[j] * (RHO_I - column.rho[j]) / RHO_I * 0.88   # about 0.98 of saturation
-        melt.darcyscheme(column, 0)
-        return column.LWC[15:19].sum()
-    reference = stack_water(lens_rho=400.)   # no lens
-    h_one = stack_water(LeakyLenses_darcy=True, LensDecayLength_darcy=1e12)
+    lens, stack = [(20, 24)], [(10, 20)]
+    reference = stack_waters(lens_nodes=[], stack_nodes=stack)[0]   # no lens
+    sealed_loss = reference - stack_waters(lens, stack)[0]
+    assert sealed_loss > 0.
+    h_one = stack_waters(lens, stack, LeakyLenses_darcy=True, LensDecayLength_darcy=1e12)[0]
     assert h_one == pytest.approx(reference, rel=1e-9)
-    losses = [reference - stack_water(LeakyLenses_darcy=True, LensDecayLength_darcy=length) for length in (0.2, 0.05, 0.01)]
-    assert 0. < losses[0] < losses[1] < losses[2]
+    for length in (0.2, 0.05, 0.01):
+        loss = reference - stack_waters(lens, stack, LeakyLenses_darcy=True, LensDecayLength_darcy=length)[0]
+        assert loss / sealed_loss == pytest.approx(1. - pass_factor(0.04, length), abs=1e-3)
+
+
+@pytest.mark.scheme
+def test_each_stack_has_the_factor_of_the_lens_below_it():
+    '''
+    Two leaky lenses of different thickness, one above the other, and a leaky lens above a sealed bottom run
+    (the last nodes). Each saturated stack loses 1 - h of its own lens, and the stack above the sealed run loses
+    as much as with the leak off.
+    '''
+    decay = 0.05
+    cases = {'two leaky lenses': dict(lens_nodes=[(40, 44), (80, 82)], stack_nodes=[(30, 40), (70, 80)], thickness=[0.04, 0.02]),
+             'leaky lens above a sealed run': dict(lens_nodes=[(40, 44), (100, 120)], stack_nodes=[(30, 40), (90, 100)], thickness=[0.04, None])}
+    for case in cases.values():
+        lens, stack = case['lens_nodes'], case['stack_nodes']
+        reference = stack_waters([], stack)
+        sealed_loss = [r - w for r, w in zip(reference, stack_waters(lens, stack))]
+        loss = [r - w for r, w in zip(reference, stack_waters(lens, stack, LeakyLenses_darcy=True, LensDecayLength_darcy=decay))]
+        for thickness, loss_i, sealed_i in zip(case['thickness'], loss, sealed_loss):
+            expected = 1. if thickness is None else 1. - pass_factor(thickness, decay)
+            assert loss_i / sealed_i == pytest.approx(expected, abs=1e-3)
 
 
 ### Test 3: the grid does not matter ###

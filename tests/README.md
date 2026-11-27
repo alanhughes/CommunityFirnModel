@@ -135,7 +135,7 @@ Both front functions take the cold degrees of the firn ahead of the front. They 
 - A saturated stack above a leaky lens keeps the lateral runoff with the rate multiplied by (1 - h): at h = 1 it equals the column with no lens, and a shorter decay length takes more water from the stack.
 - A lens of 20 mm in one node and in five nodes of 4 mm, in the same firn nodes of 10 mm, passes the same water and gives the same runoff after two days, to 1e-12.
 - A lens at node 0 passes h times the input of one sub-step into the column. The rest is runoff and is in `surface_lid_runoff`. A sealed lid runs all the input off.
-- The default is off: with the key absent, off, or off with a decay length set, the arrays and the runoff are identical, bit for bit. The decay length has no effect with the key off. This does not compare with the code before the leak. The check of the implicit step against the earlier commit is a script of the review.
+- The default is off: with the key absent, off, or off with a decay length set, the arrays and the runoff are identical, bit for bit. The decay length has no effect with the key off.
 - A decay length of 1e-6 m gives the closed lens with runoff (runoff and water to 1e-4). A decay length of 1e12 m (h = 1) gives no lateral runoff and lets the node above the lens drain at its own rate.
 - The water budget closes to 1e-12 with the leak on, with a lens at node 0 or at depth, with and without the capillary step, with melt and cold firn, and with the merge of a thin partial node.
 - `ThickImp_darcy` is ignored with the leak on: a thin dense run is a lens and passes less than with the leak off.

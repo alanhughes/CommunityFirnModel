@@ -1200,11 +1200,14 @@ def _conduction_substep(self, iii, dtsub, imp=None, theta_s=None, RhoImp=None):
     return frozen - excess + frozen_below, surface_heat
 ### end _conduction_substep ###
 
-def _ksat_at_density(Ksat_law, Ksat_k0, viscosity, rg, density):
+def _ksat_at_density(Ksat_law, Ksat_k0, viscosity, rg, density, rholim_dcy=None):
     '''
     Saturated conductivity [m s-1] at one density [kg m-3], with the Ksat law of darcyscheme, and the
     grain radius rg of each node. It is the conductivity that the paths through a leaky lens have.
+    As for the firn nodes, the density is capped at rholim_dcy [kg m-3] when that is given.
     '''
+    if rholim_dcy is not None:
+        density = min(density, rholim_dcy)
     if Ksat_law == 'Calonne':
         return hydrconducsat_Calonne(rg, density, viscosity)
     return hydrconducsat_power_law((RHO_I - density) / RHO_I, Ksat_k0, viscosity)
@@ -1271,7 +1274,7 @@ def _melt_schedule(melt_mass_tot, timetot, dtsub, peak_rate, peak_hour):
 
 def _implicit_flow_step(self, liq_input, imptop, imp, ncv, rg, rhodcy, phi, phidcy, theta_s, LWC_i, cp_i, dtsub,
                         Ksat_law, Ksat_k0, viscosity, krel_law, krel_exponent, lat_runoff, slope_proxy,
-                        runoff_method, capillary_head=None, leak=None, lens_path_density=None):
+                        runoff_method, capillary_head=None, leak=None, lens_path_density=None, rholim_dcy=None):
     '''
     One sub-step of the implicit gravity flow of darcyscheme (flow_step_darcy "implicit_gravity").
     It changes self.LWC. The arguments are the quantities of the sub-step in darcyscheme. cp_i is
@@ -1341,7 +1344,7 @@ def _implicit_flow_step(self, liq_input, imptop, imp, ncv, rg, rhodcy, phi, phid
         blocked[leak.node_above] = False               # the node above a leaky run has an outflow of its own
         passes = leak.in_leaky_run
         lateral_sweep = np.zeros(ncv)                  # lateral runoff of the nodes above a leaky run [m]
-        ksat_path = np.broadcast_to(_ksat_at_density(Ksat_law, Ksat_k0, viscosity, rg, lens_path_density), (ncv,))   # K of the paths through a lens [m s-1]
+        ksat_path = np.broadcast_to(_ksat_at_density(Ksat_law, Ksat_k0, viscosity, rg, lens_path_density, rholim_dcy), (ncv,))   # K of the paths through a lens [m s-1]
         ksat_down = np.minimum(leak.pass_factor * np.maximum(ksat_path, bigk_s), bigk_s)   # downward conductivity across the run (h = 1: K of node a)
         ksat_side = (1. - leak.pass_factor) * slope_proxy * bigk_s if lat_runoff else np.zeros(ncv)   # lateral conductivity of node a
         ksat_exit = ksat_down + ksat_side
@@ -2306,7 +2309,7 @@ def darcyscheme(self,iii):
             runoff0, runoff1, solves = _implicit_flow_step(
                 self, liq_input, imptop, imp, ncv, rg, rhodcy, phi, phidcy, theta_s, LWC_i, cp_i, dtsub,
                 Ksat_law, Ksat_k0, viscosity, krel_law, krel_exponent, lat_runoff, slope_proxy, runoff_method,
-                capillary_head, leak=leak, lens_path_density=lens_path_density)
+                capillary_head, leak=leak, lens_path_density=lens_path_density, rholim_dcy=rholim_dcy)
             root_solves += solves
 
             ifl = np.zeros(ncv, dtype=bool)   # no limiting flux: the sub-step adaptation below does not apply

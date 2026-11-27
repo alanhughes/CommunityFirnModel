@@ -85,8 +85,10 @@ def implicit_gravity_sweep(lwc, capacity, irreducible, saturated, rate, krel_law
     Leaky lenses (the three last arguments). A node of `passes` is a lens node of a leaky run. It
     has no outflow and stores no water: the water that arrives from above crosses it and enters the
     next node. The last permeable node above a leaky run is not in `blocked`. The caller sets its
-    `rate` to the leak factor of the run (and the slope, with lateral runoff) times the saturated
-    conductivity. The node has one implicit solve for the two exits. The share `lateral_fraction`
+    `rate` to the sum of its two exits: down min(h max(K_path, K), K) times krel, and lateral
+    (1 - h) s K times krel, with h the pass factor of the run, K the saturated conductivity of the
+    node, K_path the conductivity of the paths through the lens and s the slope. The node has one
+    implicit solve for the two exits. The share `lateral_fraction`
     of its outflow leaves the column as lateral runoff, and the rest goes down, across the lens, to
     the next permeable node. A lens node cannot hold water, so water that the permeable nodes
     below cannot take goes up through the lens, as in a run with no leak. With `passes` and
