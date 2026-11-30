@@ -17,14 +17,16 @@ unsaturated-flow parameters and an upwind/downwind conductivity scheme
 Because Darcy flow can require much finer time resolution than a single
 outer model time step to remain numerically stable, this scheme runs its
 own internal adaptive sub-stepping loop within each outer model time step --
-expect it to be noticeably slower than the bucket scheme.
+expect it to be noticeably slower than the bucket scheme. With
+**flow_step_darcy** ``implicit_gravity``, a fixed sub-step replaces the adaptive
+loop (see `The implicit gravity step`_).
 
 Originally coded by Vincent Verjans. Supporting functions (hydraulic
 conductivity, van Genuchten parameterizations, flux root-finders, lateral
 runoff) live in ``darcy_funcs.py``.
 
-Algorithm outline
-==================
+Algorithm outline (explicit step)
+=================================
 
 For each outer model time step, ``darcyscheme()`` advances an internal timer
 from 0 to ``self.dt[iii]`` in adaptive sub-steps (``dtsub``, bounded by
@@ -108,6 +110,14 @@ Conductivity at each node is the product of:
 - **Relative conductivity** (``bigk_r``, via ``krel_vG``) -- a van
   Genuchten-Mualem relative permeability curve, a function of current
   effective saturation.
+
+These are the default laws. The key :ref:`Ksat_darcy <json-ksat-darcy>` can
+select a power law of the porosity (``power_law``, ``hydrconducsat_power_law``)
+in place of the Calonne law. The key :ref:`krel_darcy <json-krel-darcy>` can
+select a power law of the effective saturation (``power_law``, ``krel_power_law``)
+in place of the van Genuchten-Mualem curve. The pressure head stays van
+Genuchten in both cases. The entries in :doc:`../running/json` give the
+details.
 
 Upwind/downwind interface conductivity (Szymkiewicz, 2009)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -223,6 +233,137 @@ convenience for flow calculations, not a physical storage allowance.
 **RhoImp_darcy** must always be set below **rholim_dcy** -- the scheme
 checks this at startup and exits with an error if violated.
 
+.. _darcy-implicit-step:
+
+The implicit gravity step
+=========================
+
+The config key **flow_step_darcy** selects the flow step. With ``explicit`` (the default), the scheme
+uses the limiting-flux loop that this page describes (see `The limiting flux ("qlim") and iterative solving`_).
+With ``implicit_gravity``, the scheme replaces that loop with a gravity flow that is backward Euler in
+time (``darcy_implicit.py``). Backward Euler means that the outflow of a node uses the water content that
+the node has at the end of the sub-step. The conductivity is that of the upper node of each interface
+(upwind). The melt removal, the detection of ice lenses and the refreezing block are the same as in the
+explicit step. An ice lens is a node at or above :ref:`RhoImp_darcy <json-rhoimp-darcy>`, in a layer at
+least :ref:`ThickImp_darcy <json-thickimp-darcy>` thick. The input and the lateral runoff differ (see items 2
+and 6 below).
+
+How a sub-step works:
+
+1. The sub-step is fixed at **dtsub_implicit_darcy**, but not more than the model time step. The
+   last sub-step of a model step can be shorter, so that the sub-steps end at the end of the step.
+   The adaptive control and the keys **dtsub_darcy**, **dtmin_darcy** and **dtmax_darcy** do not apply.
+2. The melt of the sub-step leaves the surface. The liquid input enters the top node of the column.
+   The explicit step instead fills the nodes down to the node that has capacity for it.
+3. A sweep goes from the top node down. The outflow of a node is the conductivity at the water
+   content that the node has at the end of the sub-step. It is one scalar root solve for each node,
+   so there is no limiting flux to solve.
+4. A second pass, from the bottom up, moves water above the capacity of a node to the node above it.
+   The capacity of a node is its water content at saturation, that is **theta_s_factor_darcy** times
+   its pore volume. An impermeable ice lens node has a capacity equal to its present water. The water
+   that the top node cannot take is surface runoff.
+5. The water that the refreezing will freeze stays in its node. The sweep does not move it.
+6. The lateral runoff acts after the sweep. It applies to the node above each ice lens, to a stack of
+   saturated nodes above an ice lens (a perched water table), and to the node above the stack. It does
+   not apply to the nodes inside an ice lens. The lateral runoff does not take a node below its
+   irreducible water (see :ref:`IrrVal <json-irrval>` and :ref:`ColeouLesaffre <json-coleoulesaffre>`)
+   plus the water that the node can refreeze with its cold content (the energy to warm it to 0 °C).
+
+The implicit step has gravity flow only. The flux laws are the laws of :ref:`Ksat_darcy <json-ksat-darcy>`
+and :ref:`krel_darcy <json-krel-darcy>`. The step is numerically stable at any sub-step, but its accuracy
+needs a short sub-step (see the limits below).
+
+Limits:
+
+- Use a **dtsub_implicit_darcy** of 3600 s or less. Each sub-step removes its melt from the surface
+  first, and then moves its water through the column that is left. With a longer sub-step, melt that
+  reaches an ice lens can remove or thin the lens before the water of that sub-step moves. The runoff
+  and the refreezing are then wrong. The model prints a message once in each run if the sub-step is
+  above 3600 s.
+- The run reads **dtsub_implicit_darcy**, and not **dtsub_darcy**.
+- In both flow steps, water that stays at the end of the model time step in a node denser than
+  **rholim_dcy** runs off. This runoff occurs before the refreezing, so the water does not refreeze in
+  the last sub-step (see `The density-capping trick (rholim_dcy)`_).
+- With a long sub-step, the wetting front (the lower edge of the water that moves down) arrives at a
+  depth later and less sharply. The depth that it reaches stays close to the result with a short
+  sub-step. Use a shorter **dtsub_implicit_darcy** to check a result.
+
+.. _darcy-capillary-step:
+
+The capillary step
+~~~~~~~~~~~~~~~~~~
+
+The key **capillary_implicit_darcy** ``power_law`` adds capillary flow to the implicit gravity step.
+The key is off (``none``) by default, and then the implicit step has gravity flow only. The key acts only
+with **flow_step_darcy** ``implicit_gravity``.
+
+In each sub-step, the capillary step runs after the gravity flow and before the lateral runoff.
+It uses the capillary pressure :math:`p_c = c / S` of Meyer and Hewitt (2017), with
+:math:`c` = **capillary_pressure_darcy**.
+
+The floor of a node is the water that does not flow: its irreducible water plus the water that the node can
+refreeze with its cold content (the energy to warm it to 0 °C). The mobile water of a node is its water above
+the floor. :math:`S` is the saturation of the mobile water,
+
+.. math::
+
+    S = \frac{\textrm{water} - \textrm{floor}}{\textrm{saturated} - \textrm{floor}},
+
+where "saturated" is the water in the node at saturation.
+
+The capillary flux is :math:`-K_{sat} h_c \, dS/dz`, with :math:`h_c = c / (\rho_w g)`. Here :math:`\rho_w` is the
+density of water and :math:`g` is the gravitational acceleration. :math:`K_{sat}` is the saturated conductivity
+of the run (:ref:`Ksat_darcy <json-ksat-darcy>`). The conductivity at a face is the harmonic mean of the two
+nodes, weighted by thickness. The step is one linear tridiagonal solve for :math:`S` (backward Euler, no
+iteration).
+
+The rules of the step use these terms:
+
+- A closed node is an impermeable node, or a node whose floor is at or above saturation (for example a very
+  cold node). A closed node exchanges no capillary flow.
+- An active node has its water at or above its floor. It is an unknown of the solve.
+- A sink is a node with water below its floor.
+
+Rules of the step:
+
+- The surface and the bottom of the column have no capillary flow.
+- The solve holds a sink at :math:`S` = 0. A sink takes the water that its neighbours give it, and that
+  water pays its floor first.
+- Floor pass. If the solve leaves a sink above its floor, the excess (water minus floor) moves away from
+  the node that gave it, and pays the floors of the next sinks. The pass keeps the water exactly.
+
+  - Direction: down if the sink received water from above, and up if from below. A sink that received
+    water from both sides keeps its excess.
+  - The water that crosses a face is at most the term G of that face, the water that the face passes in
+    one sub-step for a difference of 1 in saturation.
+  - The walk stops at a closed node, an active node, a sink that is at its floor, the end of the column,
+    or when the excess is spent.
+  - The pass does not help a sink whose next node is dry with a floor of zero (:ref:`IrrVal <json-irrval>`
+    0 and :ref:`ColeouLesaffre <json-coleoulesaffre>` false). The excess then stays in the sink for the
+    sub-step.
+
+- Water above the capacity of a node goes to the node above it. The water that the top node cannot take is
+  surface runoff. Water does not cross a closed node.
+- The solve covers only the groups of active nodes that have mobile water, and the sinks next to them. The
+  solve can put less than 1e-14 m of water in a dry node with a floor of zero. This is a numerical tail. The
+  step moves it to the nearest node above that keeps its water, if no closed node is between them. If there
+  is no such node, the water stays.
+
+Limits:
+
+- The step uses :math:`k_r = S^2`. Set **krel_darcy** ``power_law`` with **krel_exponent_darcy** 2 to
+  make the gravity flow and the capillary flow use the same relative conductivity. With another
+  setting the model prints a message once in each run and the run continues.
+- The step uses one :math:`c` for the whole column. It does not link :math:`c` to the grain size or
+  to :math:`K_{sat}`. If you change **Ksat_darcy**, check that **capillary_pressure_darcy** is still
+  the value you want. The capillary flow is proportional to :math:`K_{sat}`, and :math:`K_{sat}`
+  depends on the grain size and on the law.
+- The floor pass makes the sub-step error at a wetting front smaller, but it does not remove all of it.
+  Use a shorter **dtsub_implicit_darcy** to check a result.
+- With **flow_step_darcy** ``explicit``, the key has no effect. The explicit step includes the
+  pressure-head gradient of the van Genuchten curve in its Darcy flux (see `Darcy flux`_), for downward
+  flow only.
+
 Configuration options
 ======================
 
@@ -274,6 +415,31 @@ bucket scheme, see :doc:`bucket_scheme`) are also read by this scheme.
    * - **theta_s_factor_darcy**
      - Fraction of the porosity that water can fill at saturation. It does
        not change the limit on refreezing.
+   * - **Ksat_darcy**
+     - ``Calonne`` (default) or ``power_law``. Law for the saturated
+       conductivity. See `Hydraulic conductivity`_.
+   * - **Ksat_k0_darcy**
+     - Permeability at unit porosity of the ``power_law`` option of
+       **Ksat_darcy** (default 5.56e-11 m\ :sup:`2`).
+   * - **viscosity_darcy**
+     - Dynamic viscosity of water in both laws of **Ksat_darcy** (default
+       0.001792 Pa s).
+   * - **krel_darcy**
+     - ``vanGenuchten`` (default) or ``power_law``. Law for the relative
+       conductivity. See `Hydraulic conductivity`_.
+   * - **krel_exponent_darcy**
+     - Exponent of the ``power_law`` option of **krel_darcy** (default 2).
+   * - **flow_step_darcy**
+     - ``explicit`` (default) or ``implicit_gravity``. See
+       `The implicit gravity step`_.
+   * - **dtsub_implicit_darcy**
+     - Fixed sub-step of the implicit gravity flow (default 1800 s). Use 3600 s
+       or less. The implicit step does not read **dtsub_darcy**.
+   * - **capillary_implicit_darcy**
+     - ``none`` (default) or ``power_law``. Capillary flow in the implicit
+       gravity step. See `The capillary step`_.
+   * - **capillary_pressure_darcy**
+     - Coefficient :math:`c` of :math:`p_c = c / S` (default 700 Pa).
 
 Key variables reference
 =========================
@@ -423,7 +589,8 @@ Comparison to the bucket scheme
      - ``darcyscheme()``
    * - Time resolution
      - Single instantaneous update per outer time step
-     - Adaptive internal sub-stepping within each outer time step
+     - Adaptive internal sub-stepping within each outer time step (a fixed
+       sub-step with the implicit gravity step)
    * - Water movement
      - Discrete "storage capacity" per node; excess passed downward
      - Continuous flux driven by pressure-head gradients and hydraulic
@@ -439,7 +606,8 @@ Comparison to the bucket scheme
      - Same options, shared config keys
    * - Computational cost
      - Lower (single pass)
-     - Higher (iterative flux solving at every sub-step)
+     - Higher (iterative flux solving at every sub-step; less with the
+       implicit gravity step)
 
 Known limitations & caveats
 =============================
@@ -495,6 +663,8 @@ References
   through layered snow based on new measurements of the water retention
   curve. *Cold Regions Science and Technology*, 64(2), 94-103.
 - Hirashima, H. et al. (2014). https://doi.org/10.1016/j.coldregions.2014.09.004
+- Meyer, C. R. and Hewitt, I. J. (2017). A continuum model for meltwater
+  flow through compacting snow. *The Cryosphere*, 11, 2799-2813. https://doi.org/10.5194/tc-11-2799-2017
 - Szymkiewicz, R. (2009) -- upwind/downwind conductivity selection.
 - Yamaguchi, S. et al. (2010, 2012) -- van Genuchten parameter
   parameterization.

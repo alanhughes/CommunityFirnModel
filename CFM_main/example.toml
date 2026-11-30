@@ -195,6 +195,7 @@ DirectRunoff = 0.0                     # fraction of blocked water that runs off
 RunoffZuoOerlemans = false             # lateral runoff of ponded water after Zuo and Oerlemans (1996) (Ponding)
 Slope = 0.1                            # surface slope for that parameterization (RunoffZuoOerlemans)
 bucket_until_year = 1980               # darcy, prefsnowpack and resingledomain run bucket before this model year
+step_timing = false                    # write the time of each model step to step_timing.csv in resultsFolder
 melt_strict = false                    # stop the run if the water-budget check fails (true; false: print a message)
 debug_bucket = false                   # print diagnostics from the bucket scheme at each step
 
@@ -215,6 +216,23 @@ eps_cvg_darcy = 0.0001                 # convergence tolerance of the flux solve
 # options: ZuoOerlemans, Darcy
 runoff_method_darcy = "Darcy"
 theta_s_factor_darcy = 0.917           # fraction of the porosity that water can fill at saturation
+# law for the saturated hydraulic conductivity
+# options: Calonne, power_law
+Ksat_darcy = "Calonne"
+Ksat_k0_darcy = 5.56e-11               # permeability at unit porosity of the power law [m2] (Ksat_darcy power_law)
+viscosity_darcy = 0.001792             # dynamic viscosity of water [Pa s]
+# law for the relative hydraulic conductivity
+# options: vanGenuchten, power_law
+krel_darcy = "vanGenuchten"
+krel_exponent_darcy = 2.0              # exponent of the power law [-] (krel_darcy power_law)
+# flow step of the scheme: the limiting-flux loop, or a backward Euler gravity flow with a fixed sub-step
+# options: explicit, implicit_gravity
+flow_step_darcy = "explicit"
+dtsub_implicit_darcy = 1800.0          # fixed sub-step of the implicit gravity flow [s]; use 3600 s or less (flow_step_darcy implicit_gravity)
+# capillary flow in the implicit gravity step
+# options: none, power_law
+capillary_implicit_darcy = "none"
+capillary_pressure_darcy = 700.0       # coefficient c of the capillary pressure p_c = c / S [Pa] (capillary_implicit_darcy power_law)
 
 ######################################################################
 # Surface energy balance (SEB)
