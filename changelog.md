@@ -1,7 +1,7 @@
 # CFM Change Log
 All notable changes to the Community Firn Model should be documented in this file. Contributors to the CFM who are unfamiliar with changelogs should review the notes at the end of this document.
 
-TL;DR: Write down the changes that you made to the the model in this document and update the version number here, in CITATION.cff, and in main.py, then update main branch on github.
+TL;DR: Write down the changes that you made to the the model in this document and update the version number here, in CITATION.cff and in CFM_main/_version.py (setup.py, main.py, docs/conf.py and the saved configuration read it from there), then update main branch on github.
 
 General update protocol:
 - First, get the staging branch to match main branch.
@@ -35,7 +35,7 @@ git push origin vX.Y.Z
 Then, on github do a release, which will trigger an updated DOI. 
 
 ## Current Version
-4.2.0
+4.2.1
 
 ## Full Documentation
 
@@ -82,6 +82,13 @@ https://communityfirnmodel.readthedocs.io/en/latest/
 - *sublim.py* **Sublimation keeps the liquid water of the bottom node.** Each sublimation call removed the liquid water of the bottom node, and the code counted it as sublimated water. The old bottom node now keeps its water, and the nodes added at the bottom hold none. Results change only when the bottom node holds liquid water.
 - *physics.py* **A rate of 0 at zero instant accumulation.** With `bdot_type` `instant` and no accumulation in a time step, `Ligtenberg2011`, `KuipersMunneke2015`, `Brils2022`, `Veldhuijsen2023` and `Simonsen2013` gave a NaN rate, from ln(0) or 1/sqrt(0) multiplied by 0. They now give 0, which is the limit of the equations. Results change only for those time steps.
 - *writer.py, reader.py, firn_density_nospin.py* **A `spinUpdate` restart continues the run bit for bit (in the tested cases).** The spin file did not hold the layer mass and thickness, so a restart rebuilt them from the depth and the density, which gave a relative difference of about 1e-10 that melt and refreezing thresholds then grew. The restart also took `iceout` from the forcing after the restart date only, and took the mean number of steps per year (in `bdot_mean` and in the instantaneous accumulation rate) from the part of the record that it runs, which differs from the mean of the whole record when the time step varies. It took the 10-year rolling means of the surface temperature and of the accumulation rate (`T_mean`, `bdot_av`) from that part too, and used a flat mean when less than 10 years were left. Each `spinUpdate` snapshot now also saves `massSpin`, `dzSpin` and `iceoutSpin`. A restart reads them when the snapshot has exactly the restart time, and then it takes the mean number of steps per year and the rolling means from the whole forcing record. Results change only in restart runs. A run from the spin-up column, or from a spin file without these datasets, runs as before.
+
+## [4.2.1] 2026-11-23
+### Notes
+- Small release: the saved configuration records which code made the run. Results of existing configurations are unchanged. `main.py` and `docs/conf.py` now read the version from `CFM_main/_version.py`, so a release changes it there and in `CITATION.cff` only.
+
+### Changes
+- *_version.py, config_loader.py, config_validation.py, run_CFM_example.py, setup.py, docs/running/json.rst* **The saved configuration records which code made the run.** `config_loader.provenance()` returns `cfm_version` and `cfm_git` (`git describe --tags --dirty --always` of the CFM source, so `-dirty` marks uncommitted changes; `unknown` outside a git checkout). `run_CFM_example.py` adds them to the configuration before saving it, so the copy in the results folder has them. The version number is now set in `CFM_main/_version.py`, which `setup.py` reads. Runs that build the configuration another way, and the spin files, are not stamped. Results are unchanged.
 
 ## [4.2.0] 2026-11-18
 ### Notes
