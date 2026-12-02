@@ -127,7 +127,7 @@ def calcSEB(SWGNT,LWGAB,HFLUX,EFLUX,TS,tindex,dt,GHTSKIN=0,dz=0.05,rhos=400):
 
         else:
             try:
-                TcalcH[kk] = Tnew
+                TcalcH[kk] = Tnew.item()
             except:
                 print(kk)
                 print(Tnew)
@@ -484,7 +484,7 @@ def makeSpinFiles(CLIM_name,timeres='1D',Tinterp='mean',spin_date_st = 1980.0, s
                 meltmass[kk] = (flux_df1.iloc[kk] - SBC*273.15**4) / LF_I * dt #multiply by dt to put in units per time step
 
             else:
-                Tcalc[kk] = Tnew
+                Tcalc[kk] = Tnew.item()
                 meltmass[kk] = 0
 
         Tcalc_out = Tcalc
