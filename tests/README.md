@@ -29,3 +29,7 @@ The CFM modules in `CFM_main/` are flat scripts, not an installable package. As 
 ## Restart test
 
 `test_restart.py` runs a model for 12 years and saves a snapshot in the spin file (`spinUpdate`). It restarts from a copy of the spin file. It compares every output dataset after the snapshot, and the state at the end of the run, with no tolerance (bit for bit). One `bucket` case restarts with 3.5 years of forcing left, less than the 10-year window of the rolling means of the surface temperature and the accumulation rate. Dataset `DIP` is compared without its cumulative columns (they restart at zero) and without the dH values of its first row (the model writes zero there). A second test removes the restart datasets from the spin file and checks that the restart still runs and uses the mean steps per year of its own part of the record. A third test checks that `read_restart_value` returns nothing for a time that is not the snapshot time.
+
+## Input reader test
+
+`test_read_input.py` writes a small csv file with a UTF-8 byte-order mark, and the same file without it. It checks that `read_input` gives the same years and values for both.
