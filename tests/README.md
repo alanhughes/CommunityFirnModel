@@ -171,3 +171,7 @@ No CI job runs this script, because a change that alters the results on purpose 
 ## Input reader test
 
 `test_read_input.py` writes a small csv file with a UTF-8 byte-order mark, and the same file without it. It checks that `read_input` gives the same years and values for both.
+
+## Skin temperature test
+
+`test_calc_melt.py` has two tests. The first calls `makeSpinFiles` with `calc_melt=True` on a short slice of the daily DYE-2 example forcing, for `Tinterp` `mean` and `weighted`. It checks that `TSKIN` is at most 273.15 K, that `SMELT` is not negative and has a positive sum, and that `TSKIN` agrees with an independent root (`np.roots`) of the same quartic at each step. The second calls `calcSEB` on five days of the same forcing. It checks that `TcalcH` is not zero and agrees with the independent root at each step.
