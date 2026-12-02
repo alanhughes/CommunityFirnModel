@@ -11,7 +11,7 @@ import h5py
 
 def read_input(filename,StartDate=None):
     '''
-    Read in data from csv input files
+    Read in data from csv input files. A file with a UTF-8 byte-order mark (for example, from Excel) is accepted.
 
     :param filename: name of the file which holds the accumulation rate data
 
@@ -22,7 +22,7 @@ def read_input(filename,StartDate=None):
     spot = os.getcwd()
 
     FID        = os.path.join(spot, filename)
-    data       = np.loadtxt(FID, delimiter=',') #changed 3/6/17 to loadtxt from genfromtxt; much faster
+    data       = np.loadtxt(FID, delimiter=',', encoding='utf-8-sig') #changed 3/6/17 to loadtxt from genfromtxt; much faster
     xx,yy = np.shape(data)
     n_data = np.minimum(xx, yy)
     if n_data==2:
