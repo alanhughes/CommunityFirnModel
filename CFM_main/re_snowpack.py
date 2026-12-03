@@ -25,6 +25,8 @@ from fcts_snowpackflow import Micedryer
 from merge import mergesurf
 
 def resingledomain(self,iii):
+    '''Melt the surface layers, then move the water through the column. Returns the state arrays,
+    the refrozen mass, the runoff, dh_melt and gridtrack (None if doublegrid is false).'''
     
     ##### First: melting of the surface layers, taken from melt.py #####
     melt_volume_IE      = self.snowmeltSec[iii] * S_PER_YEAR # This still has to be checked by Max (division by self.c['stpsPerYear']?) [m]
@@ -71,6 +73,8 @@ def resingledomain(self,iii):
     self.Tz         = np.concatenate((self.Tz[ind1:-1] , self.Tz[-1]*np.ones(num_boxes_melted)))
     self.r2         = np.concatenate((self.r2[ind1:-1] , self.r2[-1]*np.ones(num_boxes_melted)))
     self.bdot_mean  = np.concatenate((self.bdot_mean[ind1:-1] , self.bdot_mean[-1]*np.ones(num_boxes_melted)))
+    if self.doublegrid:
+        self.gridtrack = np.concatenate((self.gridtrack[ind1:-1] , self.gridtrack[-1]*np.ones(num_boxes_melted)))
     self.z          = self.dz.cumsum(axis = 0)
     self.z          = np.concatenate(([0] , self.z[:-1]))
     self.mass       = self.rho * self.dz
@@ -81,7 +85,7 @@ def resingledomain(self,iii):
         #if self.dz[0] < 0.1*self.c['merge_min']:
         if self.dz[0] < 1e-4:
             self.dz,self.z,self.gridLen,self.dx,self.rho,self.age,self.LWC,self.PLWC_mem,self.mass,self.mass_sum,self.sigma,self.bdot_mean,\
-                        self.Dcon,self.T_mean,self.T10m,self.r2 = mergesurf(self,self.c['merge_min'])
+                        self.Dcon,self.T_mean,self.T10m,self.r2,self.gridtrack = mergesurf(self,self.c['merge_min'],iii)
     
     ##### Proceed to split of the CFM layers to have layers of max thickness #####
     '''We should split the lwc variable of the CFM in MLWC and PLWC to allow repartition of water between both domains
@@ -680,7 +684,7 @@ def resingledomain(self,iii):
     self.rho,self.dz,self.Tz,self.mass,self.LWC,self.PLWC_mem,self.r2 = lengthendom(self,rhoC,dzC,TzC,massC,lwcC,Plwc_memC,r2C)
     self.refrozen = np.append(refrozenC,np.zeros(len(self.dz)-len(refrozenC))) # in deep layers not involved in flow routine, no refreezing occured
 
-    return self.rho,self.age,self.dz,self.Tz,self.z,self.mass,self.dzn,self.LWC,self.PLWC_mem,self.r2,self.refrozen,totrunoff,dh_melt
+    return self.rho,self.age,self.dz,self.Tz,self.z,self.mass,self.dzn,self.LWC,self.PLWC_mem,self.r2,self.refrozen,totrunoff,dh_melt,self.gridtrack
     
     
     

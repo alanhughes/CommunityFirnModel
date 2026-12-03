@@ -175,3 +175,9 @@ No CI job runs this script, because a change that alters the results on purpose 
 ## Skin temperature test
 
 `test_calc_melt.py` has two tests. The first calls `makeSpinFiles` with `calc_melt=True` on a short slice of the daily DYE-2 example forcing, for `Tinterp` `mean` and `weighted`. It checks that `TSKIN` is at most 273.15 K, that `SMELT` is not negative and has a positive sum, and that `TSKIN` agrees with an independent root (`np.roots`) of the same quartic at each step. The second calls `calcSEB` on five days of the same forcing. It checks that `TcalcH` is not zero and agrees with the independent root at each step.
+
+## Snowpack scheme melt tests
+
+`test_snowpack_melt_grid.py` builds a model from `example_df.json` (`doublegrid` and `merging` true), sets the melt of the first step, and calls `resingledomain` and `prefflow` directly, for each scheme. The first test melts two nodes and half of a third. It checks that the returned `gridtrack` is the old one shifted by the number of nodes that melted, with the label of the bottom node added at the bottom. The second test leaves 5e-5 m of the surface node. It checks that the call finishes, that the surface node is merged to at least 1e-4 m, and that `gridtrack` and `dz` have the same length.
+
+`test_snowpack_scheme_keeps_grid_uniform` in `test_short_runs.py` runs two years of the DYE-2 forcing, which melts whole nodes, with each scheme. It checks that `gridtrack` and `dz` have the same length, that the nodes of the labels 3 and 23 have one thickness (to 1e-5, as with `bucket`), and that no node is thinner than 1 mm.

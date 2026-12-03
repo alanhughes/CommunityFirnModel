@@ -1545,7 +1545,9 @@ class FirnDensityNoSpin:
                     #VV The json key bucket_until_year sets the date of the switch from bucket to this scheme
                     if self.modeltime[iii] >= self.bucket_until_year: # Apply dualperm from a certain date
                         if ((self.snowmeltSec[iii]>0.) or (np.any(self.LWC > 0.)) or (self.rainSec[iii] > 0.)): #i.e. there is water
-                            self.rho, self.age, self.dz, self.Tz, self.z, self.mass, self.dzn, self.LWC, self.PLWC_mem, self.r2, self.refrozen, self.Trunoff, self.dh_melt = prefflow(self,iii)
+                            self.rho, self.age, self.dz, self.Tz, self.z, self.mass, self.dzn, self.LWC, self.PLWC_mem, self.r2, self.refrozen, self.Trunoff, self.dh_melt, meltgridtrack = prefflow(self,iii)
+                            if self.doublegrid==True: # if we use doublegrid -> use the gridtrack corrected for melting
+                                self.gridtrack = np.copy(meltgridtrack)
                             self.refreeze = np.sum(self.refrozen) #[m w.e.]
                             self.runoff   = self.Trunoff #[m w.e.]
                             self.meltvol = self.snowmeltSec[iii]*S_PER_YEAR*0.917 #[m w.e.]
@@ -1559,6 +1561,8 @@ class FirnDensityNoSpin:
                     elif self.modeltime[iii] < self.bucket_until_year: # Apply bVV until a certain date
                         if (self.snowmeltSec[iii]>0) or (np.any(self.LWC > 0.) or (self.rainSec[iii] > 0.)): #i.e. there is water
                             self.rho, self.age, self.dz, self.Tz, self.r2, self.z, self.mass, self.dzn, self.LWC, meltgridtrack, self.refreeze, self.runoff, self.dh_melt = bucket(self,iii)
+                            if self.doublegrid==True: # if we use doublegrid -> use the gridtrack corrected for melting
+                                self.gridtrack = np.copy(meltgridtrack)
                             self.meltvol = self.snowmeltSec[iii]*S_PER_YEAR*0.917 #[m w.e.]
                             self.rainvol = self.rainSec[iii]*S_PER_YEAR*0.917 #[m w.e.]
                         else:
@@ -1574,7 +1578,9 @@ class FirnDensityNoSpin:
                     #VV The json key bucket_until_year sets the date of the switch from bucket to this scheme
                     if self.modeltime[iii] >= self.bucket_until_year: # Apply dualperm from a certain date
                         if ((self.snowmeltSec[iii]>0.) or (np.any(self.LWC > 0.)) or (self.rainSec[iii] > 0.)): #i.e. there is water
-                            self.rho, self.age, self.dz, self.Tz, self.z, self.mass, self.dzn, self.LWC, self.PLWC_mem, self.r2, self.refrozen, self.Trunoff, self.dh_melt = resingledomain(self,iii)
+                            self.rho, self.age, self.dz, self.Tz, self.z, self.mass, self.dzn, self.LWC, self.PLWC_mem, self.r2, self.refrozen, self.Trunoff, self.dh_melt, meltgridtrack = resingledomain(self,iii)
+                            if self.doublegrid==True: # if we use doublegrid -> use the gridtrack corrected for melting
+                                self.gridtrack = np.copy(meltgridtrack)
                             self.refreeze = np.sum(self.refrozen) #[m w.e.]
                             self.runoff   = self.Trunoff #[m w.e.]
                             self.meltvol = self.snowmeltSec[iii]*S_PER_YEAR*0.917 #[m w.e.]
@@ -1589,6 +1595,8 @@ class FirnDensityNoSpin:
                     elif self.modeltime[iii] < self.bucket_until_year: # Apply bVV until a certain date
                         if (self.snowmeltSec[iii]>0) or (np.any(self.LWC > 0.) or (self.rainSec[iii] > 0.)): #i.e. there is water
                             self.rho, self.age, self.dz, self.Tz, self.r2, self.z, self.mass, self.dzn, self.LWC, meltgridtrack, self.refreeze, self.runoff, self.dh_melt = bucket(self,iii)
+                            if self.doublegrid==True: # if we use doublegrid -> use the gridtrack corrected for melting
+                                self.gridtrack = np.copy(meltgridtrack)
                             self.meltvol = self.snowmeltSec[iii]*S_PER_YEAR*0.917 #[m w.e.]
                             self.rainvol = self.rainSec[iii]*S_PER_YEAR*0.917 #[m w.e.]
                         else:
