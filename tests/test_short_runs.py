@@ -3,6 +3,7 @@ Short model runs. Each test checks that the model completes a run with one
 config combination.
 '''
 
+import numpy as np
 import pytest
 
 
@@ -52,3 +53,20 @@ def test_snowpack_scheme_completes(short_config, liquid, TWriteStart):
     run = short_config(years=2, liquid=liquid, **config_overrides)
     run.run()
     assert run.results_path.exists()
+
+
+@pytest.mark.conservation
+@pytest.mark.parametrize('liquid', ['prefsnowpack', 'resingledomain'])
+def test_snowpack_scheme_keeps_grid_uniform(short_config, liquid):
+    # DYE-2 forcing melts whole nodes. The scheme must shift gridtrack with the
+    # nodes, or regrid22 merges and splits the wrong nodes. The grid3 and
+    # grid23 labels each hold one node thickness (to 1e-5, as bucket gives). The smallest node of the run
+    # with the bucket scheme is 0.04 m.
+    run = short_config(years=2, liquid=liquid, DFfile='CFM_example_66.5_-46.25.pkl')
+    model = run.run()
+    assert len(model.gridtrack) == len(model.dz)
+    for label in (3, 23):
+        dz = model.dz[model.gridtrack == label]
+        if dz.size:
+            assert np.allclose(dz, dz[0], rtol=1e-5)
+    assert model.dz.min() > 1e-3
